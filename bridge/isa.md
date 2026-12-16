@@ -17,7 +17,7 @@ repeat:
     sample eight data bits, one bit apart, LSB first
     check the stop bit one bit later
     if RX is low, wait for high and restart       # discard bad frame
-    send the assembled byte to the other engine
+    offer the byte once, flag a loss if the queue is full
 ```
 
 **Engine B — [send SPI](programs/spi_tx.asm)**
@@ -60,6 +60,7 @@ send:
 | Assemble and serialise a byte in different bit orders | `IN` and `OUT` share one 8-bit shift register per engine. |
 | Change MOSI and SCK together while keeping CS_n asserted | `OUT` changes data and controls on the same edge. `SET` changes only controls. |
 | Transfer each complete byte exactly once | `PUSH` and `PULL` stall on full and empty queues. Queue occupancy provides the wake-up event. |
+| Maintain sampling time behind a stalled consumer | `PUSHNB` attempts once. A rejected offer sets a sticky flag for the host. |
 | Change direction and value on the same clock | `DRIVE` updates all four values and enables together. |
 | Preserve a queued payload while sending the I²C address | `WAITRX` waits without consuming. `LDI` supplies the address. |
 | Share a byte sender between address and data | `CALL` and `RET` use one return register. |
@@ -77,7 +78,7 @@ specifies the exceptions. Destinations are word addresses 0–31. Unused
 bits must be zero. Opcodes 0 and F are illegal. The [assembler](assembler.py)
 accepts whitespace-separated operands, `#` comments and case-sensitive
 labels naming the next instruction. An optional trailing `[extra_ticks]`
-sets a delay of 0–255 on WAIT, COUNT, IN, PUSH, PULL, OUT, SET and WAITRX.
+sets a delay of 0–255 on WAIT, COUNT, IN, PUSH, PUSHNB, PULL, OUT, SET and WAITRX.
 DRIVE accepts 0–15 extra ticks. All other instructions take no delay.
 
 | Hex | Assembly | Argument | Behaviour on the issuing tick |
@@ -88,6 +89,7 @@ DRIVE accepts 0–15 extra ticks. All other instructions take no delay.
 | 4 | `IN pin order` | `2 × pin + lsb` | Shift one sampled bit into the byte register. |
 | 5 | `LOOP label` | 0 | Decrement the count and branch if the result is nonzero. |
 | 6 | `PUSH` | 0 | Enqueue the byte for the other engine, preserving the register. |
+| 6 | `PUSHNB` | 1 | Enqueue if ready, otherwise report a drop. Advance and apply the delay in either case. Preserve the byte register. |
 | 7 | `PULL` | 0 | Consume the oldest incoming byte into the register. |
 | 8 | `OUT order controls` | `8 × lsb + controls` | Drive a bit and all three control outputs, then shift with zero fill. |
 | 9 | `SET controls` | `controls` | Set all three controls and hold the data output. |
@@ -118,8 +120,11 @@ With the I²C routes this releases both bus lines and deasserts NACK.
   one tick. A stalled instruction retries every tick, with no effects or delay
   until it succeeds. There is no branch penalty in this model.
 * Each direction has an independent two-byte FIFO. A push to an empty queue
-  becomes readable next tick. A full queue stalls a push even if a pull frees
-  space that tick. A queue with one byte can accept both transfers together.
+  becomes readable next tick. A full queue stalls PUSH and rejects PUSHNB
+  even if a pull frees space that tick. A queue with one byte can accept
+  both transfers together. The rejected PUSHNB raises `tx_drop` for that
+  edge without a FIFO write or CRC update. [STATUS bits 10 and 11](host.md)
+  retain these events. A fault on the same edge cancels both offers.
 * A nonzero `TIMEOUT n` persists until changed or execution is reset.
   Each `WAIT` starts with the full budget. A match on sample `n` succeeds.
   A miss on that sample faults. Post-match delays and FIFO stalls on
@@ -139,9 +144,20 @@ With the I²C routes this releases both bus lines and deasserts NACK.
 **UART.** One bit is about 86.806 ticks. Take the first synchronised low as
 tick 0. The start check issues at 43. `COUNT 8 [85]` at 44 puts the first
 sample at 130. Each `IN [85]` plus `LOOP` costs 87 ticks, so sample eight
-is at 739 and the stop check is at 826. `PUSH` issues at 827. With an idle
+is at 739 and the stop check is at 826. `PUSHNB` issues at 827. With an idle
 consumer, `PULL` issues at 828, `COUNT` at 829 and the first `OUT` at 830.
 Add two input synchroniser ticks to relate this to the raw start.
+The ordinary receiver is back at WAIT by tick 829 even when full, before
+the next nominal start at 868 or 869. For a continuous full interval of
+`T` clock ticks this bounds lost valid frames by `ceil(T / 868)` at the
+specified baud rate. Each loss corresponds to exactly one rejected offer.
+Sustained overload has no fixed total bound. These bounds exclude frames
+discarded on an execution fault, reset, STOP or downstream NACK.
+
+The [grant receiver](programs/uart_rx_grant.asm) shortens the initial
+WAIT delay to 41 and deasserts grant at tick 42. The sample offsets stay
+the same. A blocking PUSH holds the byte until space is available. Only
+then does A issue the next [per-frame grant](host.md#uart-flow-control-and-loss).
 
 **SPI.** Relative to the first `OUT`, each ten-tick bit uses five ticks
 for `OUT [4]`, four for `SET [3]` and one for `LOOP`. The eighth loop exits
@@ -155,8 +171,5 @@ after release. Its five extra ticks and the loop instruction put the
 next falling edge ten ticks after release. Stretching extends the period.
 ACK, START and STOP have separate schedules.
 
-Simulation checks these schedules. The [routed design](../docs/physical-design.md)
-met setup and hold at the target period under the reported timing constraints.
-A stalled producer can miss incoming UART data, since the
-external sender has no flow control. A production design needs an explicit
-overrun policy.
+Simulation checks these schedules. The [earlier routed design](../docs/physical-design.md)
+predates PUSHNB and the TX drop flags.

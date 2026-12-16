@@ -7,7 +7,7 @@ module engine_tb;
     reg [7:0] pins, rx_data;
     wire [4:0] pc;
     wire [2:0] controls;
-    wire data_out, fault, rx_pop, tx_push, timeout_now, fault_now;
+    wire data_out, fault, rx_pop, tx_push, tx_drop, timeout_now, fault_now;
     wire [3:0] drive_oe;
     wire [7:0] tx_data;
 
@@ -16,11 +16,11 @@ module engine_tb;
         .pins(pins), .rx_valid(rx_valid), .rx_data(rx_data), .tx_ready(tx_ready),
         .pc(pc), .controls(controls), .data_out(data_out), .fault(fault),
         .drive_oe(drive_oe), .fault_now(fault_now), .timeout_now(timeout_now),
-        .rx_pop(rx_pop), .tx_push(tx_push), .tx_data(tx_data)
+        .rx_pop(rx_pop), .tx_push(tx_push), .tx_drop(tx_drop), .tx_data(tx_data)
     );
 
     integer fd, fields;
-    reg pop, push, timed_out, faulting;
+    reg pop, push, drop, timed_out, faulting;
     reg [7:0] pushed;
     initial begin
         clk = 0;
@@ -34,15 +34,16 @@ module engine_tb;
             #4;
             pop = rx_pop;
             push = tx_push;
+            drop = tx_drop;
             pushed = tx_push ? tx_data : 0;
             timed_out = timeout_now;
             faulting = fault_now;
             #1 clk = 1;
             #1;
-            $display("%0d %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d",
+            $display("%0d %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d %0d",
                      pop, push, pushed, fault, controls, data_out,
                      pc, dut.delay, dut.count, dut.shift, drive_oe,
-                     dut.timeout_limit, dut.wait_left, timed_out, faulting, dut.link);
+                     dut.timeout_limit, dut.wait_left, timed_out, faulting, dut.link, drop);
             #4 clk = 0;
         end
         $fclose(fd);

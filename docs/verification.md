@@ -14,17 +14,23 @@ Run `python3 -m bridge.demo` to see the tick counts and `python3 -m bridge.wavef
 | --- | --- |
 | [Assembler](../bridge/test_assembler.py) and [host](../bridge/test_host.py) | Check literal word encodings, reject bad operands and stop the loader on a readback mismatch before START. |
 | [Engine](../bridge/test_engine_rtl.py) | Compare register state, PC, counters, enables and transfers against the Python model every clock. Directed cases exercise the timeout boundaries. A seeded stream adds 1,024 random instructions. |
+| [Engine formal proof](../formal/README.md#instruction-engine) | Check both idle settings against the instruction set for arbitrary instruction streams, including blocking retries, accepted and rejected PUSHNB offers, delays, final-sample timeouts, faults and reset. |
+| [Two-byte FIFO](../formal/README.md#fifo) | Prove occupancy, flags and byte order against an independent queue model after reset. Generate seven witness traces for simultaneous requests, stalls, draining and reset. |
+| [GPIO](../formal/README.md#gpio) | Prove pin selection, open-drain and push-pull behaviour, route write protection and release on reset, deselection, fault and STOP. The host and engine buses can take arbitrary values. |
+| [Program memory](../formal/README.md#program-memory) | Prove write protection, bank isolation, reset and ERASE invalidation, STOP retention, host readback and valid instruction fetches across all 64 words. |
 | [Engine pair](../bridge/test_pair_rtl.py) | Load both program stores through the shared parallel port. Compare each output tick during a burst of all 256 byte values. Check simultaneous queue transfers, stalled writes and restarts. |
 | [I²C target](../bridge/test_i2c.py) | React to bus edges, acknowledge or reject a byte and hold the clock low. Check every byte value in the model, along with recovery from a rejection or stuck bus. |
 | [Host port](../bridge/test_spi_rtl.py) | Vary frame lengths, interrupt a reply with reset and verify the read snapshot on the 16th falling edge. |
 | [Complete chip](../bridge/test_chip_rtl.py) | Load both presets through SPI, decode output pins and inspect timestamp wrap, overrun, CRC, open-drain behaviour, timeout release and restart. Repeat on both IHP netlists. |
+| [UART grants](../bridge/test_uart_grant.py) | Check a cooperating sender under backpressure and release on restart. |
+| [Replay](../bridge/test_replay.py) | Reconstruct model transactions and identify loss or a changed trace. |
 | [Tiny Tapeout test](../test/test.py) | Use the same cocotb test at the top-level pins for RTL, mapped cells and the routed netlist. |
 
 Several tests reuse the assembler or firmware. Independent literal encodings and the pin checker's externally defined timings reduce the chance of accepting a mistake shared by the model and RTL. The [checker tests](../bridge/test_contract.py) deliberately corrupt traces to check that failures are detected.
 
 ## Reproduce the evidence
 
-Run `make -C bridge test` with Icarus Verilog installed. See the [synthesis instructions](../bridge/README.md#verification-and-synthesis) for the pinned library, both CRC builds and timing estimates. The [cocotb guide](../test/README.md) covers local gate simulation.
+Run `make -C bridge test` with Icarus Verilog installed. Run `make -C formal` with [OSS CAD Suite](../formal/README.md) to reproduce the proofs and witness traces. See the [synthesis instructions](../bridge/README.md#verification-and-synthesis) for the pinned library, both CRC builds and timing estimates. The [cocotb guide](../test/README.md) covers local gate simulation.
 
 The nominal library comparison uses table maxima on register paths. It excludes interconnect, clock skew, pad timing and hold checks. The simulation uses ideal pull-ups and zero cell delays. Neither demonstrates operation on a fabricated device. The [physical build report](physical-design.md) covers the routed design, timing and open issues.
 

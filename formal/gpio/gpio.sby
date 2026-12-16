@@ -1,0 +1,35 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 4
+cover: mode cover
+cover: depth 10
+
+[engines]
+smtbmc boolector
+
+[script]
+# Keep the real register decoder, run control, GPIO and package wiring.
+# Treat the other modules' outputs as arbitrary on every cycle.
+read_verilog -lib bridge_spi.v bridge_pair.v bridge_capture.v bridge_crc8.v
+read_verilog -formal bridge_gpio.v tt_um_sh4d0w074_wireduet.v
+select -module tt_um_sh4d0w074_wireduet
+expose run routes fault out_a out_b oe_a oe_b commit cmd addr wdata
+select -clear
+read_verilog -formal -sv gpio_formal.sv
+hierarchy -check -top gpio_formal
+proc
+cutpoint -blackbox
+prep -top gpio_formal
+
+[files]
+../../src/bridge_gpio.v
+../../src/tt_um_sh4d0w074_wireduet.v
+../../src/bridge_spi.v
+../../src/bridge_pair.v
+../../src/bridge_capture.v
+../../src/bridge_crc8.v
+gpio_formal.sv

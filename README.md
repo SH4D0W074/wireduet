@@ -44,7 +44,11 @@ flowchart LR
 
 Both engines execute the same instruction set from independent 32 × 16-bit stores. Each can read all eight pins and change its four output values and enables in a single instruction. The routing registers select which engine drives each pin and whether a high bit drives the line or releases it.
 
-A blocked pin wait can fault both engines and release all outputs. The I²C example sets a 200 µs timeout per wait. The two-byte queues absorb short stalls. Prolonged stalls can lose incoming UART data because the sender has no flow control.
+A blocked pin wait can fault both engines and release all outputs. The I²C example sets a 200 µs timeout per wait. If the two-byte FIFO fills, the default receiver drops the incoming byte and sets `TX_DROP_A` in STATUS. A sender that can observe UIO4 can use [one grant per frame](bridge/host.md#uart-flow-control-and-loss) to wait for space.
+
+The default UART presets require `PUSHNB`. The earlier [routed design](docs/physical-design.md) faults on this instruction. Its original presets and the grant program use blocking `PUSH`.
+
+The [peripheral example](bridge/programs/peripheral/README.md) demonstrates a programmable SPI endpoint. The [software trace experiment](bridge/trace.md) records and replays model events, including dropped bytes.
 
 ## Try it
 
@@ -74,10 +78,22 @@ WireDuet targets the [Jane Street protocol emulator competition](https://blog.ja
 
 | Check | Result |
 | --- | --- |
-| Model, assembler, host and RTL suite | 60 tests passed |
+| Model, assembler, host and RTL suite | 95 tests passed |
+| [FIFO formal verification](formal/README.md#fifo) | Unbounded safety proof passed, all 7 cover scenarios reached |
+| [GPIO formal verification](formal/README.md#gpio) | Unbounded safety proof passed, all 9 cover scenarios reached |
+| [Program memory formal verification](formal/README.md#program-memory) | Unbounded safety proof passed, all 11 cover scenarios reached |
+| [Instruction engine formal verification](formal/README.md#instruction-engine) | Unbounded safety proof passed for both idle settings, all 31 cover scenarios reached |
 | Generic and IHP engine-pair netlists | 6 tests passed on each |
-| Full IHP netlists with and without CRC | 7 tests passed on each |
-| [Tiny Tapeout cocotb test](test/README.md) | Passed on RTL, mapped and routed netlists |
+| Full IHP netlists with and without CRC | 12 pin tests passed on each, plus one grant model test |
+| [Tiny Tapeout cocotb test](test/README.md) | Passed on RTL and the CRC-enabled mapped netlist |
+
+### Previous physical build
+
+These results apply to the [clock-fixed build](docs/physical-design.md) before `PUSHNB`. The updated design still needs placement, routing and physical verification.
+
+| Check | Result |
+| --- | --- |
+| Tiny Tapeout cocotb test | Passed on the routed netlist with its original receiver |
 | Routed netlist, extended local checks | 7 tests passed with the build's IHP models |
 | [Physical layout](docs/physical-design.md) | GDS generated. Routing, Magic DRC, antenna checks and LVS passed. |
 | Post-route setup and hold | Passed at 10 MHz in all three reported corners |

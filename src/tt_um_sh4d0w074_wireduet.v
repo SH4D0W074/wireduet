@@ -32,7 +32,8 @@ module tt_um_sh4d0w074_wireduet #(
     wire [15:0] read_word, ticks, stamp;
     wire [7:0] crc, synced, byte_data;
     wire [3:0] out_a, out_b, oe_a, oe_b;
-    wire [1:0] timeout;
+    wire [1:0] timeout, tx_drop;
+    reg [1:0] tx_drops;
     wire fault, byte_valid, level, valid, overrun;
     wire running = run && !fault;
     wire is_word = addr < 8'h40;
@@ -44,8 +45,15 @@ module tt_um_sh4d0w074_wireduet #(
     wire clear = control && cmd == CLEAR;
     wire erase = control && cmd == ERASE && !run;
     wire write = commit && cmd == WRITE && !run;
-    wire [15:0] status = {6'd0, run, command_error, (ENABLE_CRC != 0),
+    wire [15:0] status = {4'd0, tx_drops, run, command_error, (ENABLE_CRC != 0),
                           level, overrun, valid, timeout, fault, running};
+
+    // Preserve evidence across STOP and faults. A new loss wins over CLEAR.
+    always @(posedge clk) begin
+        if (reset || start) tx_drops <= 0;
+        else if (clear) tx_drops <= tx_drop;
+        else tx_drops <= tx_drops | tx_drop;
+    end
 
     // Snapshot reads on the falling SPI edge after the address. No program
     // fetch port is shared with the host while either engine is running.
@@ -93,7 +101,8 @@ module tt_um_sh4d0w074_wireduet #(
         .load_we(write && is_word), .load_addr(addr[5:0]), .load_word(wdata),
         .pins(uio_in), .out_a(out_a), .out_b(out_b), .fault(fault),
         .oe_a(oe_a), .oe_b(oe_b), .read_word(read_word), .synced(synced),
-        .timeout(timeout), .byte_valid(byte_valid), .byte_data(byte_data)
+        .timeout(timeout), .byte_valid(byte_valid), .byte_data(byte_data),
+        .tx_drop(tx_drop)
     );
     bridge_gpio pins (
         .active(!reset && running), .routes(routes), .values({out_b, out_a}),

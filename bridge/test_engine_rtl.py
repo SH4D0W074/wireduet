@@ -11,7 +11,7 @@ from bridge.rtl_sim import HAS_ICARUS, simulate
 
 
 IDLE = 0b101
-RESET_STATE = (0, 0, 0, 0, IDLE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+RESET_STATE = (0, 0, 0, 0, IDLE, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
 
 
 class Cycle(NamedTuple):
@@ -45,6 +45,9 @@ def instructions(engine):
     yield Cycle(0x7000)
     yield Cycle(0x6000, tx_ready=0)
     yield Cycle(0x6000)
+    yield Cycle(0x6101, tx_ready=0)       # full: report drop and honour delay
+    yield Cycle(0x6100, tx_ready=0)
+    yield Cycle(0x6100)
     yield Cycle(0x4F00, pins=0x80)
     yield Cycle(0x4000)
     yield Cycle(0x8B00)
@@ -86,6 +89,8 @@ def instructions(engine):
             arg = rng.randrange(8)
         elif op == Opcode.JMP:
             arg = rng.randrange(3)
+        elif op == Opcode.PUSH:
+            arg = rng.randrange(2)
         branch = op in (Opcode.BR, Opcode.JMP, Opcode.LOOP)
         low = rng.randrange(DEPTH if branch else 5)
         if op == Opcode.JMP and arg == 2:
@@ -121,7 +126,7 @@ class EngineRTLTests(unittest.TestCase):
             expected.append((op == Opcode.PULL, push, model.shift if push else 0,
                              0, model.controls, model.data, model.pc, model.delay,
                              model.count, model.shift, model.drive_oe, model.timeout_limit,
-                             model.wait_left, 0, 0, model.link))
+                             model.wait_left, 0, 0, model.link, model.tx_drop))
         rows = run_engine(cycles)
         self.assertEqual(len(rows), len(expected))
         for tick, (actual, want) in enumerate(zip(rows, expected)):
@@ -131,7 +136,7 @@ class EngineRTLTests(unittest.TestCase):
         reset = Cycle(0x7000, reset=1)
         # Unloaded fetch, unknown opcode, inactive LOOP, then reserved bits.
         invalid = [Cycle(0x6000, instr_valid=0), Cycle(0xF000), Cycle(0x5000)]
-        invalid += [Cycle(word) for word in (0x2020, 0x5100, 0x6100, 0x7100, 0x9800,
+        invalid += [Cycle(word) for word in (0x2020, 0x5100, 0x6200, 0x6300, 0x7100, 0x9800,
                                              0xA020, 0xA120, 0xA201, 0xA300, 0xD100, 0xE100)]
         for bad in invalid:
             with self.subTest(bad=bad):

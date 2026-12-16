@@ -7,8 +7,14 @@ All eight bidirectional pins have programmable routing.
 
 In both examples, engine A receives UART bytes while engine B sends the
 previous byte over SPI or I2C. The host can read a CRC-8 of bytes queued
-by A and capture the time of a selected pin edge. The UART source has no
-flow control, so a long output stall can cause missed input bytes.
+by A and capture the time of a selected pin edge. By default the receiver drops
+an incoming byte if the queue is full. Read STATUS bit 10 before CLEAR
+or START to detect one or more drops. The default programs require PUSHNB.
+
+With a cooperating sender, add `--grant` to either UART preset and use
+a pull-down on `uio[4]`. While running, send one frame per high grant.
+Observe low during the frame, finish the stop bit and require a fresh high
+before sending the next frame. Cancel pending sends on STOP, reset or fault.
 
 ## How to test
 
