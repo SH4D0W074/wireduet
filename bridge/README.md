@@ -6,7 +6,7 @@ the pin routes and starts execution. The host can then stay idle.
 
 The [WireDuet top level](../src/tt_um_sh4d0w074_wireduet.v) exposes Tiny Tapeout
 ports. [The project configuration](../info.yaml) targets an 8×4 tile
-allocation at 10 MHz. Physical fit and timing remain to be verified.
+allocation at 10 MHz. The [physical build report](../docs/physical-design.md) documents the routed area, timing and clock-tree warning.
 
 ```text
 Host SPI ──► loader ──► program A, program B, GPIO routes, capture and CRC settings
@@ -163,5 +163,4 @@ the nominal summed sink pin capacitances stayed within the library limits.
 Liberty tables on register paths, an ideal clock and a 100 ns target. It
 omits wiring, clock skew, hold, I/O paths and process corners. Gate
 simulations use zero delays. Icarus warns about unsupported timing paths
-and an implicit wire in the IHP models. Physical fit, routed timing, DRC,
-LVS and Tiny Tapeout precheck remain unverified.
+and an implicit wire in the IHP models. See the [physical build](../docs/physical-design.md) for the routed results with the shuttle PDK.

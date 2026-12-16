@@ -18,7 +18,7 @@ Run `python3 -m bridge.demo` to see the tick counts and `python3 -m bridge.wavef
 | [I²C target](../bridge/test_i2c.py) | React to bus edges, acknowledge or reject a byte and hold the clock low. Check every byte value in the model, along with recovery from a rejection or stuck bus. |
 | [Host port](../bridge/test_spi_rtl.py) | Vary frame lengths, interrupt a reply with reset and verify the read snapshot on the 16th falling edge. |
 | [Complete chip](../bridge/test_chip_rtl.py) | Load both presets through SPI, decode output pins and inspect timestamp wrap, overrun, CRC, open-drain behaviour, timeout release and restart. Repeat on both IHP netlists. |
-| [Tiny Tapeout test](../test/test.py) | Use the same cocotb test at the top-level pins for RTL, mapped cells and eventually the routed netlist. |
+| [Tiny Tapeout test](../test/test.py) | Use the same cocotb test at the top-level pins for RTL, mapped cells and the routed netlist. |
 
 Several tests reuse the assembler or firmware. Independent literal encodings and the pin checker's externally defined timings reduce the chance of accepting a mistake shared by the model and RTL. The [checker tests](../bridge/test_contract.py) deliberately corrupt traces to check that failures are detected.
 
@@ -26,10 +26,10 @@ Several tests reuse the assembler or firmware. Independent literal encodings and
 
 Run `make -C bridge test` with Icarus Verilog installed. See the [synthesis instructions](../bridge/README.md#verification-and-synthesis) for the pinned library, both CRC builds and timing estimates. The [cocotb guide](../test/README.md) covers local gate simulation.
 
-The nominal library comparison uses table maxima on register paths. It excludes interconnect, clock skew, pad timing and hold checks. The simulation uses ideal pull-ups and zero cell delays. Neither demonstrates operation on a fabricated device. A passing physical build and precheck are separate milestones.
+The nominal library comparison uses table maxima on register paths. It excludes interconnect, clock skew, pad timing and hold checks. The simulation uses ideal pull-ups and zero cell delays. Neither demonstrates operation on a fabricated device. The [physical build report](physical-design.md) covers the routed design, timing and open issues.
 
 ## Design and AI assistance
 
 The project uses two small engines to separate input sampling from output timing. The UART receiver can resume immediately after it pushes a complete byte. A one-entry return register lets the I²C firmware share the same bit loop between address and payload and fit in 31 words. The CRC unit observes accepted pushes so a stalled producer never counts a byte twice.
 
-OpenAI Codex assisted with architecture exploration, Verilog and Python implementation, firmware, test generation, synthesis comparisons and documentation. Local simulation and synthesis produced the reported numbers. The tests, reference code and build commands are included so the results can be reproduced and independently checked.
+OpenAI Codex assisted with architecture exploration, Verilog and Python implementation, firmware, test generation, synthesis comparisons and documentation. The results come from local simulation, synthesis and the linked GitHub Actions jobs. The tests, reference code and build commands are included so the results can be reproduced and independently checked.

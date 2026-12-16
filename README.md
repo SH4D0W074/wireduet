@@ -72,15 +72,20 @@ make -C test
 
 WireDuet targets the [Jane Street protocol emulator competition](https://blog.janestreet.com/protocol-emulator-asic-competition/) using the [Tiny Tapeout IHP template](https://github.com/TinyTapeout/ttihp-verilog-template/tree/3b87b05b738e62103995470f655c4d218d6407fb). The design requests 8 × 4 tiles on IHP CMOS5L with a 100 ns clock period.
 
-| Check | Local result |
+| Check | Result |
 | --- | --- |
 | Model, assembler, host and RTL suite | 60 tests passed |
 | Generic and IHP engine-pair netlists | 6 tests passed on each |
 | Full IHP netlists with and without CRC | 7 tests passed on each |
-| [Tiny Tapeout cocotb test](test/README.md) | Passed on RTL and the mapped pre-layout netlist |
-| Place and route, timing closure and Tiny Tapeout precheck | Pending |
+| [Tiny Tapeout cocotb test](test/README.md) | Passed on RTL, mapped and routed netlists |
+| Routed netlist, extended local checks | 7 tests passed with the build's IHP models |
+| [Physical layout](docs/physical-design.md) | GDS generated. Routing, Magic DRC, antenna checks and LVS passed. |
+| Post-route setup and hold | Passed at 10 MHz in all three reported corners |
+| [Tiny Tapeout precheck](https://github.com/SH4D0W074/wireduet/actions/runs/49796689799/job/153455417795) | All 10 checks passed, including KLayout DRC |
 
-The default mapping has 1,443 flip-flops and about 0.1305 mm² of standard cells before routing. See [how the tests work](docs/verification.md) and [synthesis commands and caveats](bridge/README.md#verification-and-synthesis).
+![Placement of the two instruction stores, registers and logic in the first physical build](bridge/placement.svg)
+
+The first layout uses **15.35% of the core** before filler. One clock buffer drives 16 loads against an effective limit of 8. The [build report](docs/physical-design.md) records that violation, the timing margins and what still needs checking before raising the clock. See [how the tests work](docs/verification.md) and [synthesis commands](bridge/README.md#verification-and-synthesis).
 
 The [verification workflow](.github/workflows/test.yaml) runs on pushes to `main` and pull requests. It saves the pin traces as downloadable artifacts. The [GDS workflow](.github/workflows/gds.yaml) can be started manually for physical builds, precheck and post-route gate simulation.
 

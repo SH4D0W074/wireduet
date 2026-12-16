@@ -155,8 +155,8 @@ after release. Its five extra ticks and the loop instruction put the
 next falling edge ten ticks after release. Stretching extends the period.
 ACK, START and STOP have separate schedules.
 
-Simulation checks these schedules. Physical timing analysis must still verify
-instruction fetch, branch selection and the shared fault path at the target
-clock period. A stalled producer can miss incoming UART data, since the
+Simulation checks these schedules. The [routed design](../docs/physical-design.md)
+met setup and hold at the target period under the reported timing constraints.
+A stalled producer can miss incoming UART data, since the
 external sender has no flow control. A production design needs an explicit
 overrun policy.
