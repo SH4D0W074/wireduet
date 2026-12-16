@@ -6,6 +6,19 @@ LIB := $(IHP_DIR)/lib/sg13cmos5l_stdcell_typ_1p50V_25C.lib
 MODELS := $(IHP_DIR)/verilog/sg13cmos5l_udp.v:$(IHP_DIR)/verilog/sg13cmos5l_stdcell.v
 RTL := src/*.v
 
+# Fold continuations here so Yosys receives a single line on every shell.
+SYNTH_PAIR := read_verilog $(RTL); synth -top bridge_pair -flatten; \
+    check -assert; stat; write_verilog -noattr bridge/build/pair.v
+MAP_IHP = read_liberty -lib "$(LIB)"; synth -top $(1) -flatten -noabc; \
+    dfflibmap -liberty "$(LIB)"; abc -liberty "$(LIB)" -constr bridge/ihp.constr; \
+    clean; check -assert; stat -liberty "$(LIB)";
+MAP_PAIR := read_verilog $(RTL); $(call MAP_IHP,bridge_pair) \
+    write_verilog -noattr -noexpr bridge/build/ihp_pair.v
+MAP_CHIP = read_verilog $(RTL); \
+    chparam -set ENABLE_CRC $(subst chip-,,$@) tt_um_sh4d0w074_wireduet; \
+    $(call MAP_IHP,tt_um_sh4d0w074_wireduet) write_json bridge/build/$@.json; \
+    write_verilog -noattr -noexpr bridge/build/$@.v
+
 .PHONY: test require-sim waves synth gates ihp-synth ihp-gates chip-0 chip-1 compare chip-gates chip-gates-no-crc chip-waves
 
 test: require-sim
@@ -22,9 +35,7 @@ waves: require-sim
 
 synth:
 	mkdir -p build
-	cd .. && $(YOSYS) -ql bridge/build/synth.log -p 'read_verilog $(RTL); \
-	    synth -top bridge_pair -flatten; check -assert; stat; \
-	    write_verilog -noattr bridge/build/pair.v'
+	cd .. && $(YOSYS) -ql bridge/build/synth.log -p '$(SYNTH_PAIR)'
 
 gates: require-sim synth
 	cd .. && BRIDGE_NETLIST=bridge/build/pair.v BRIDGE_CELL_MODELS= \
@@ -33,11 +44,7 @@ gates: require-sim synth
 ihp-synth:
 	@test -f "$(LIB)" || { echo "Set IHP_STDCELL to the sg13cmos5l_stdcell directory"; exit 1; }
 	mkdir -p build
-	cd .. && $(YOSYS) -ql bridge/build/ihp.log -p 'read_verilog $(RTL); \
-	    read_liberty -lib "$(LIB)"; synth -top bridge_pair -flatten -noabc; \
-	    dfflibmap -liberty "$(LIB)"; abc -liberty "$(LIB)" -constr bridge/ihp.constr; \
-	    clean; check -assert; stat -liberty "$(LIB)"; \
-	    write_verilog -noattr -noexpr bridge/build/ihp_pair.v'
+	cd .. && $(YOSYS) -ql bridge/build/ihp.log -p '$(MAP_PAIR)'
 	grep 'Chip area' build/ihp.log
 
 ihp-gates: require-sim ihp-synth
@@ -48,12 +55,7 @@ ihp-gates: require-sim ihp-synth
 chip-0 chip-1:
 	@test -f "$(LIB)" || { echo "Set IHP_STDCELL to the sg13cmos5l_stdcell directory"; exit 1; }
 	mkdir -p build
-	cd .. && $(YOSYS) -ql bridge/build/$@.log -p 'read_verilog $(RTL); \
-	    chparam -set ENABLE_CRC $(subst chip-,,$@) tt_um_sh4d0w074_wireduet; \
-	    read_liberty -lib "$(LIB)"; synth -top tt_um_sh4d0w074_wireduet -flatten -noabc; \
-	    dfflibmap -liberty "$(LIB)"; abc -liberty "$(LIB)" -constr bridge/ihp.constr; \
-	    clean; check -assert; stat -liberty "$(LIB)"; \
-	    write_json bridge/build/$@.json; write_verilog -noattr -noexpr bridge/build/$@.v'
+	cd .. && $(YOSYS) -ql bridge/build/$@.log -p '$(MAP_CHIP)'
 	grep 'Chip area' build/$@.log
 
 compare: chip-0 chip-1
