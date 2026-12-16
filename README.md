@@ -81,11 +81,12 @@ WireDuet targets the [Jane Street protocol emulator competition](https://blog.ja
 | Routed netlist, extended local checks | 7 tests passed with the build's IHP models |
 | [Physical layout](docs/physical-design.md) | GDS generated. Routing, Magic DRC, antenna checks and LVS passed. |
 | Post-route setup and hold | Passed at 10 MHz in all three reported corners |
-| [Tiny Tapeout precheck](https://github.com/SH4D0W074/wireduet/actions/runs/49796689799/job/153455417795) | All 10 checks passed, including KLayout DRC |
+| [Clock tree](docs/physical-design.md#clock-fanout-fix) | Zero fanout, slew and capacitance violations in all three corners |
+| [Tiny Tapeout precheck](https://github.com/SH4D0W074/wireduet/actions/runs/49823448774/job/153559124973) | All 10 checks passed, including KLayout DRC |
 
-![Placement of the two instruction stores, registers and logic in the first physical build](bridge/placement.svg)
+![Placement of the two instruction stores, registers and logic in the second physical build](bridge/placement.svg)
 
-The first layout uses **15.35% of the core** before filler. One clock buffer drives 16 loads against an effective limit of 8. The [build report](docs/physical-design.md) records that violation, the timing margins and what still needs checking before raising the clock. See [how the tests work](docs/verification.md) and [synthesis commands](bridge/README.md#verification-and-synthesis).
+The layout uses **15.36% of the core** before filler. Four intermediate clock buffers reduced the root's fanout from 16 to 4. The [build report](docs/physical-design.md) compares the two layouts and their timing margins. See [how the tests work](docs/verification.md) and [synthesis commands](bridge/README.md#verification-and-synthesis).
 
 The [verification workflow](.github/workflows/test.yaml) runs on pushes to `main` and pull requests. It saves the pin traces as downloadable artifacts. The [GDS workflow](.github/workflows/gds.yaml) can be started manually for physical builds, precheck and post-route gate simulation.
 

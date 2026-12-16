@@ -6,7 +6,7 @@ the pin routes and starts execution. The host can then stay idle.
 
 The [WireDuet top level](../src/tt_um_sh4d0w074_wireduet.v) exposes Tiny Tapeout
 ports. [The project configuration](../info.yaml) targets an 8×4 tile
-allocation at 10 MHz. The [physical build report](../docs/physical-design.md) documents the routed area, timing and clock-tree warning.
+allocation at 10 MHz. The [physical build report](../docs/physical-design.md) documents the routed area, timing and clock fanout fix.
 
 ```text
 Host SPI ──► loader ──► program A, program B, GPIO routes, capture and CRC settings
