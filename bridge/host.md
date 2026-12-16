@@ -50,6 +50,39 @@ word and the stopped status. It raises `OSError` on a mismatch before issuing
 START. It also checks status once after START. Subsequent traffic runs without
 host intervention. Both presets disable capture by default.
 
+### UART flow control and loss
+
+Keep RX high until START completes and begin with a fresh 8N1 frame.
+Quiesce the sender before restarting. A level-sensitive start detector can
+mistake a low data bit for a start if enabled halfway through a frame.
+
+**Ordinary UART** is the default. At each valid stop the receiver offers
+the byte once with [PUSHNB](isa.md). If the two-byte queue is full it
+discards that arriving byte, sets `Status.TX_DROP_A` and continues sampling
+on time. Earlier queued bytes keep their order. A simultaneous read only
+frees space for the next tick. Read STATUS after a burst and before CLEAR
+or START. A set bit means one or more losses. It gives no byte count.
+
+**Per-frame grant** is opt-in for either preset. Use
+`image("uart-i2c", grant=True)` or `python3 -m bridge.host uart-i2c --grant`.
+Route `0x44 = 0x10` connects A.data to UIO4 as a push-pull output.
+
+1. Wait for RUNNING and UIO4 high, then launch **one** UART frame.
+2. Observe UIO4 low during that frame. Finish its entire stop bit.
+3. Require a fresh high before the next start. A high can arrive during
+   the stop bit. Never queue an extra launch against a previous high.
+
+The receiver can hold one validated byte in its shift register while the
+two FIFO slots are full. It waits for space with grant low. A grant says
+nothing about the target's eventual ACK. An ordinary terminal that ignores
+UIO4 can still corrupt data in this mode. Use a pull-down on UIO4 to keep
+released pins from looking ready. Cancel pending launches on STOP, reset
+or fault. These events flush queued and held bytes.
+
+The ordinary images need RTL with PUSHNB support. The earlier routed
+design faults on `0x61xx` at the first valid byte. The grant image uses
+the original blocking instruction and requires the handshake above.
+
 ## Wire format
 
 Use SPI mode 0, MSB first. Hold CS low for exactly 32 rising SCK edges.
@@ -73,10 +106,10 @@ precedes commit, check errors with a subsequent STATUS.
 | --- | --- | --- |
 | 01 | WRITE | Write one word or configuration register while stopped. |
 | 02 | READ | Return a register or stopped program word. Send zero data. |
-| 03 | START | From stopped, restart both programs at word zero and reseed the CRC. |
+| 03 | START | From stopped, restart both programs at word zero, reseed the CRC and clear both TX drop flags. |
 | 04 | STOP | Release pins, clear faults and timeout flags, reset engines and FIFOs. Keep code and configuration. |
 | 05 | STATUS | Return the status bits below. |
-| 06 | CLEAR | Clear command error, captured edge and capture overrun. Leave the clock counter and execution faults alone. |
+| 06 | CLEAR | Clear command error, captured edge, capture overrun and TX drop flags. Leave the clock counter and execution faults alone. |
 | 07 | ERASE | Invalidate both program stores while stopped. Keep routing and configuration. |
 
 Send zero address and data for commands 03–07. After a fault, inspect STATUS
@@ -109,7 +142,12 @@ bits must be zero. Unwritten program words read as zero and fault on fetch.
 | 7 | CRC hardware present |
 | 8 | Command error |
 | 9 | Run requested |
-| 15–10 | Zero |
+| 10, 11 | TX_DROP_A (A→B), TX_DROP_B (B→A). A nonblocking offer found the FIFO full. |
+| 15–12 | Zero |
+
+TX drop flags persist through STOP and faults. Reset, START or CLEAR
+clears them. A simultaneous loss wins over CLEAR. Capture overrun (bit 5),
+I²C rejection (UIO3) and a blocked ordinary PUSH are independent of these flags.
 
 ### GPIO
 
@@ -135,9 +173,10 @@ matching edge sets overrun and preserves the first timestamp and level.
 CLEAR takes priority over an edge on the same tick. STOP and faults freeze
 the counter and captured result. Capture overrun concerns edges only.
 
-The optional CRC-8 logic processes each accepted A-to-B PUSH once, MSB
-first, with no reflection or final XOR. It ignores stalled pushes. The
-default seed and polynomial give `0xf4` for ASCII `123456789`. STOP retains
+The optional CRC-8 logic processes each accepted A-to-B PUSH or PUSHNB
+once, MSB first, with no reflection or final XOR. It ignores stalls and
+rejected offers. The default seed and polynomial give `0xf4` for ASCII
+`123456789`. STOP retains
 the result. This is a host-readable checksum of queued bytes, including
 payloads the I²C target subsequently rejects. The transmitter sends no
 extra checksum byte.

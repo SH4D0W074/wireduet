@@ -33,6 +33,8 @@ class Status(IntFlag):
     CRC_PRESENT = 1 << 7
     COMMAND_ERROR = 1 << 8
     RUN_REQUESTED = 1 << 9
+    TX_DROP_A = 1 << 10
+    TX_DROP_B = 1 << 11
 
 
 PROGRAMS = Path(__file__).with_name("programs")
@@ -54,16 +56,18 @@ def frame(cmd, addr=0, data=0) -> bytes:
     return bytes((cmd, addr)) + data.to_bytes(2, "big")
 
 
-def image(preset="uart-spi") -> dict[int, int]:
+def image(preset="uart-spi", *, grant=False) -> dict[int, int]:
     """Assemble both programs and explicitly configure all eight GPIOs."""
     if preset not in PRESETS:
         raise ValueError(f"unknown preset {preset!r}")
     registers = {}
-    for base, name in [(0, "uart_rx.asm"), (DEPTH, PRESETS[preset])]:
+    receiver = "uart_rx_grant.asm" if grant else "uart_rx.asm"
+    for base, name in [(0, receiver), (DEPTH, PRESETS[preset])]:
         registers.update(enumerate(assemble((PROGRAMS / name).read_text()), base))
     # GPIO0 is RX. GPIO1..3 carry B.data, B.control0 and B.control1.
     od = 0x08 if preset == "uart-i2c" else 0
-    routes = (0, 0x14 | od, 0x15 | od, 0x16, 0, 0, 0, 0)
+    # Optional UIO4 = A.data, one launch per grant.
+    routes = (0, 0x14 | od, 0x15 | od, 0x16, 0x10 if grant else 0, 0, 0, 0)
     registers.update(enumerate(routes, 0x40))
     registers[0x48] = 0       # Capture disabled
     registers[0x49] = 0x07    # CRC seed 0, polynomial 0x07
@@ -111,8 +115,10 @@ def load(transfer, registers) -> Status:
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Print one host SPI frame per line in hex.")
     parser.add_argument("preset", choices=PRESETS, nargs="?", default="uart-spi")
+    parser.add_argument("--grant", action="store_true",
+                        help="require the sender to wait for a new UIO4 grant per frame")
     args = parser.parse_args(argv)
-    for request in sequence(image(args.preset)):
+    for request in sequence(image(args.preset, grant=args.grant)):
         print(request.hex())
 
 

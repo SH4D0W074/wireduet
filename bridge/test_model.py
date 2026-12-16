@@ -56,7 +56,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(dut.a.drive_oe, 1)
 
     def test_corrupt_program_releases_outputs_and_halts(self):
-        for bad in (0x0000, 0xF000, 0xA120, 0xA201, 0xA300, 0xD100, 0xE100):
+        for bad in (0x0000, 0xF000, 0x6200, 0x6300, 0xA120, 0xA201, 0xA300, 0xD100, 0xE100):
             with self.subTest(bad=bad):
                 engine = Engine((0xBFF0, bad), controls=2)
                 engine.issue(0, deque(), deque())
@@ -152,3 +152,20 @@ class QueueTests(unittest.TestCase):
         self.assertFalse(dut.ab or dut.ba)
         for engine in (dut.a, dut.b):
             self.assertEqual((engine.pc, engine.delay), (0, 0))
+
+    def test_pushnb_full_with_concurrent_read(self):
+        # One offer on a full queue, then retry explicitly after the delay.
+        dut = pair("PUSHNB [1]\nPUSHNB", "PULL [1]\nPULL")
+        dut.ab.extend([0x11, 0x22])
+        dut.a.shift = 0x33
+        dut.step(0)
+        self.assertEqual((dut.a.pc, dut.a.delay, dut.a.shift), (1, 1, 0x33))
+        self.assertEqual((dut.b.shift, list(dut.ab)), (0x11, [0x22]))
+        self.assertTrue(dut.a.tx_drop)
+        dut.step(0)
+        self.assertFalse(dut.a.tx_drop)
+        dut.step(0)
+        self.assertEqual((dut.b.shift, list(dut.ab)), (0x22, [0x33]))
+        self.assertEqual(dut.tx_drops, 1)
+        dut.reset()
+        self.assertEqual(dut.tx_drops, 0)

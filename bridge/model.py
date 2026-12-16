@@ -28,6 +28,7 @@ class Engine:
     wait_left: int = 0
     fault: bool = False
     timeout: bool = False
+    tx_drop: bool = False  # One tick, like the RTL engine's rejected offer.
     idle_controls: int = field(init=False)
 
     def __post_init__(self):
@@ -43,6 +44,7 @@ class Engine:
 
     def issue(self, pins: int, incoming: deque, outgoing: deque) -> Opcode | None:
         """Update private state and report any FIFO transfer for this edge."""
+        self.tx_drop = False
         if self.fault:
             return None
         if self.delay:
@@ -60,7 +62,8 @@ class Engine:
         branch = op in (Opcode.BR, Opcode.LOOP, Opcode.JMP)
         if ((branch and low >= DEPTH)
                 or (op == Opcode.JMP and (arg > 2 or (arg == 2 and low != 0)))
-                or (op in (Opcode.LOOP, Opcode.PUSH, Opcode.PULL,
+                or (op == Opcode.PUSH and arg > 1)
+                or (op in (Opcode.LOOP, Opcode.PULL,
                            Opcode.LDI, Opcode.WAITRX) and arg != 0)
                 or (op == Opcode.SET and arg > 7)):
             self._fail("nonzero reserved bits")
@@ -93,7 +96,9 @@ class Engine:
                 next_pc = low
         elif op == Opcode.PUSH:
             if len(outgoing) == FIFO_DEPTH:
-                return None
+                if not arg:
+                    return None
+                self.tx_drop = True
         elif op in (Opcode.PULL, Opcode.WAITRX):
             if not incoming:
                 return None
@@ -126,7 +131,7 @@ class Engine:
         self.pc = next_pc
         if not branch and op not in (Opcode.TIMEOUT, Opcode.LDI):
             self.delay = low
-        return op if op in (Opcode.PUSH, Opcode.PULL) else None
+        return op if op in (Opcode.PUSH, Opcode.PULL) and not self.tx_drop else None
 
 
 class Pair:
@@ -138,6 +143,10 @@ class Pair:
         self.reset()
 
     def reset(self):
+        self.tx_drops = 0  # Sticky A/B bits, as in STATUS[11:10].
+        self._reset_execution()
+
+    def _reset_execution(self):
         self.a = Engine(self.programs[0], self.idle_controls[0])
         self.b = Engine(self.programs[1], self.idle_controls[1])
         self.ab = deque()
@@ -162,11 +171,12 @@ class Pair:
                 error = cause
         if error is not None:
             # Both engines and both queues clear on the offending edge.
-            self.reset()
+            self._reset_execution()
             self.fault = True
             self.timeout = isinstance(error, WaitTimeout)
             raise error
         self.sync1, self.sync2 = pins, self.sync1
+        self.tx_drops |= self.a.tx_drop | (self.b.tx_drop << 1)
 
         if a == Opcode.PULL:
             self.ba.popleft()

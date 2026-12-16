@@ -15,6 +15,7 @@ module bridge_engine #(
     output wire        rx_pop,
     input  wire        tx_ready,
     output wire        tx_push,
+    output wire        tx_drop,
     output wire [7:0]  tx_data,
     output reg  [4:0]  pc,
     output reg  [2:0]  controls,
@@ -51,7 +52,8 @@ module bridge_engine #(
             OP_WAIT, OP_IN, OP_OUT, OP_COUNT, OP_DRIVE, OP_TIMEOUT: legal = 1'b1;
             OP_BR:            legal = instr[7:5] == 0;
             OP_LOOP:          legal = instr[11:5] == 0 && count != 0;
-            OP_PUSH, OP_PULL, OP_LDI, OP_WAITRX: legal = arg == 0;
+            OP_PUSH:          legal = arg[3:1] == 0;
+            OP_PULL, OP_LDI, OP_WAITRX: legal = arg == 0;
             OP_SET:           legal = !arg[3];
             OP_JMP:           legal = ((arg == 0 || arg == 1) && instr[7:5] == 0)
                                       || (arg == 2 && instr[7:0] == 0);
@@ -61,14 +63,16 @@ module bridge_engine #(
 
     wire stalled = (op == OP_WAIT && !match_level) ||
                    ((op == OP_PULL || op == OP_WAITRX) && !rx_valid) ||
-                   (op == OP_PUSH && !tx_ready);
+                   (op == OP_PUSH && !arg[0] && !tx_ready);
     // Neither cause depends on reset. The pair uses these as synchronous clears.
     assign timeout_now = !fault && delay == 0 && instr_valid && op == OP_WAIT &&
                          !match_level && wait_left == 12'd1;
     assign fault_now = (delay == 0 && (!instr_valid || !legal)) || timeout_now;
     wire issue = !reset && !fault && delay == 0 && !fault_now && !stalled;
     assign rx_pop  = issue && op == OP_PULL;
-    assign tx_push = issue && op == OP_PUSH;
+    // PUSHNB (arg 1) always retires. Only a successful offer reaches the FIFO/CRC.
+    assign tx_push = issue && op == OP_PUSH && tx_ready;
+    assign tx_drop = issue && op == OP_PUSH && !tx_ready;
     assign tx_data = shift;
 
     always @(posedge clk) begin

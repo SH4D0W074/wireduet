@@ -7,9 +7,8 @@ from bridge.contract import BAUD, CLOCK_HZ, check_spi, stop_centre, uart_stimulu
 from bridge.demo import Bridge
 
 
-def uart_frames(payload, stop=1):
+def uart_frames(payload, stop=1, *, phase=0):
     """Drive continuous 8N1, carrying the fractional bit phase across frames."""
-    phase = 0
     for byte in payload:
         data = [(byte >> i) & 1 for i in range(8)]
         for level in [0, *data, stop]:

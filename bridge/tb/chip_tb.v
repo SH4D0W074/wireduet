@@ -4,7 +4,7 @@
 // Package pins only. A released wire sees the external level (normally high).
 module chip_tb;
     reg clk;
-    reg [16:0] v;
+    reg [26:0] v;
     wire [7:0] uo, data, oe;
     wire target = v[13];
     reg ack;
@@ -57,7 +57,8 @@ module chip_tb;
                 if (!prev_scl && scl) edges <= edges + 1;
                 if (prev_scl && !scl) begin
                     ack <= (edges == 8 && !v[14]) || (edges == 17 && !v[15]);
-                    if (v[16] && edges == 0) stretch <= 80;
+                    // Count low ticks after the first address-bit falling edge.
+                    if (edges == 0) stretch <= v[26:16];
                 end
             end
             prev_scl <= scl;
