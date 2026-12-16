@@ -1,0 +1,35 @@
+# How WireDuet is verified
+
+## Start at the pins
+
+The [acceptance test](../bridge/contract.py) generates a continuous 115,200 baud burst at a 10 MHz sampling clock. It keeps fractional UART bit times across byte boundaries. Its SPI checker only sees chip select, clock and data. It rejects missing or extra transactions, incorrect bit order, late chip select and misplaced clock edges.
+
+The first byte is `0x96`. Reversing the bit order changes the byte, which makes a shift-direction error visible. The next UART start overlaps the previous SPI transfer. This tests whether the engines actually make progress independently.
+
+Run `python3 -m bridge.demo` to see the tick counts and `python3 -m bridge.waveform` to regenerate the timing plot in the README.
+
+## Compare each layer
+
+| Layer | Stimulus and observation |
+| --- | --- |
+| [Assembler](../bridge/test_assembler.py) and [host](../bridge/test_host.py) | Check literal word encodings, reject bad operands and stop the loader on a readback mismatch before START. |
+| [Engine](../bridge/test_engine_rtl.py) | Compare register state, PC, counters, enables and transfers against the Python model every clock. Directed cases exercise the timeout boundaries. A seeded stream adds 1,024 random instructions. |
+| [Engine pair](../bridge/test_pair_rtl.py) | Load both program stores through the shared parallel port. Compare each output tick during a burst of all 256 byte values. Check simultaneous queue transfers, stalled writes and restarts. |
+| [I²C target](../bridge/test_i2c.py) | React to bus edges, acknowledge or reject a byte and hold the clock low. Check every byte value in the model, along with recovery from a rejection or stuck bus. |
+| [Host port](../bridge/test_spi_rtl.py) | Vary frame lengths, interrupt a reply with reset and verify the read snapshot on the 16th falling edge. |
+| [Complete chip](../bridge/test_chip_rtl.py) | Load both presets through SPI, decode output pins and inspect timestamp wrap, overrun, CRC, open-drain behaviour, timeout release and restart. Repeat on both IHP netlists. |
+| [Tiny Tapeout test](../test/test.py) | Use the same cocotb test at the top-level pins for RTL, mapped cells and eventually the routed netlist. |
+
+Several tests reuse the assembler or firmware. Independent literal encodings and the pin checker's externally defined timings reduce the chance of accepting a mistake shared by the model and RTL. The [checker tests](../bridge/test_contract.py) deliberately corrupt traces to check that failures are detected.
+
+## Reproduce the evidence
+
+Run `make -C bridge test` with Icarus Verilog installed. See the [synthesis instructions](../bridge/README.md#verification-and-synthesis) for the pinned library, both CRC builds and timing estimates. The [cocotb guide](../test/README.md) covers local gate simulation.
+
+The nominal library comparison uses table maxima on register paths. It excludes interconnect, clock skew, pad timing and hold checks. The simulation uses ideal pull-ups and zero cell delays. Neither demonstrates operation on a fabricated device. A passing physical build and precheck are separate milestones.
+
+## Design and AI assistance
+
+The project uses two small engines to separate input sampling from output timing. The UART receiver can resume immediately after it pushes a complete byte. A one-entry return register lets the I²C firmware share the same bit loop between address and payload and fit in 31 words. The CRC unit observes accepted pushes so a stalled producer never counts a byte twice.
+
+OpenAI Codex assisted with architecture exploration, Verilog and Python implementation, firmware, test generation, synthesis comparisons and documentation. Local simulation and synthesis produced the reported numbers. The tests, reference code and build commands are included so the results can be reproduced and independently checked.

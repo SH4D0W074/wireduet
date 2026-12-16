@@ -1,0 +1,22 @@
+name: docs
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - info.yaml
+      - 'docs/**'
+      - '.github/workflows/docs.yaml'
+
+permissions:
+  contents: read
+
+jobs:
+  docs:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the Tiny Tapeout datasheet
+        uses: TinyTapeout/tt-gds-action/docs@ttihp27a
+        with:
+          pdk: ihp-sg13cmos5l

@@ -1,0 +1,45 @@
+name: Verify WireDuet
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - name: Install simulators and test dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y iverilog yosys
+          python -m pip install -r test/requirements.txt
+      - name: Run model, assembler, host and Verilog tests
+        run: make -C bridge test
+      - name: Verify the generic synthesised engine pair
+        run: make -C bridge gates
+      - name: Check the Tiny Tapeout interface
+        run: |
+          make -C test
+          python -m cocotb_tools.check_results test/results.xml
+      - name: Generate protocol traces
+        run: make -C bridge waves chip-waves
+      - name: Save verification results
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: wireduet-results
+          retention-days: 14
+          path: |
+            test/results.xml
+            test/tb.fst
+            bridge/build/*.vcd
+            bridge/build/synth.log

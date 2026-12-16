@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="326" viewBox="0 0 1000 326"
+     role="img" aria-labelledby="title desc" font-family="Arial, sans-serif">
+  <title id="title">UART to SPI · 0x96</title>
+  <desc id="desc">First simulated transfer. CS_n is low from tick 852 to 937.
+    The eight rising SCK edges sample MOSI as 10010110, most significant bit first.</desc>
+  <rect x="1" y="1" width="998" height="324" rx="14" fill="#0c1929" stroke="#35485c"/>
+  <text x="25" y="39" font-size="25" font-weight="bold" fill="#f4f8ff">UART → SPI · 0x96</text>
+  <text x="975" y="38" font-size="19" fill="#c6d6e9" text-anchor="end">Mode 0　·　1 MHz　·　MSB first</text>
+  <path d="M25 56H975" stroke="#35485c"/>
+  <rect x="165" y="68" width="765" height="212" fill="#142a40"/>
+  <g font-family="Menlo, Consolas, monospace" font-size="19" font-weight="bold">
+    <path d="M165 68V288" stroke="#3c5066"/>
+    <text x="165" y="311" fill="#b7cbdf" text-anchor="middle">0</text>
+    <path d="M345 68V288" stroke="#3c5066"/>
+    <text x="345" y="311" fill="#b7cbdf" text-anchor="middle">2</text>
+    <path d="M525 68V288" stroke="#3c5066"/>
+    <text x="525" y="311" fill="#b7cbdf" text-anchor="middle">4</text>
+    <path d="M705 68V288" stroke="#3c5066"/>
+    <text x="705" y="311" fill="#b7cbdf" text-anchor="middle">6</text>
+    <path d="M930 68V288" stroke="#3c5066"/>
+    <text x="930" y="311" fill="#b7cbdf" text-anchor="middle">8.5</text>
+    <text x="25" y="311" fill="#b7cbdf">µs</text>
+    <text x="25" y="266" fill="#f4f8ff">Bits</text>
+    <path d="M210 153V243" stroke="#9fb7ce" stroke-dasharray="3 4"/>
+    <text x="210" y="266" font-size="23" fill="#f4f8ff" text-anchor="middle">1</text>
+    <path d="M300 153V243" stroke="#9fb7ce" stroke-dasharray="3 4"/>
+    <text x="300" y="266" font-size="23" fill="#f4f8ff" text-anchor="middle">0</text>
+    <path d="M390 153V243" stroke="#9fb7ce" stroke-dasharray="3 4"/>
+    <text x="390" y="266" font-size="23" fill="#f4f8ff" text-anchor="middle">0</text>
+    <path d="M480 153V243" stroke="#9fb7ce" stroke-dasharray="3 4"/>
+    <text x="480" y="266" font-size="23" fill="#f4f8ff" text-anchor="middle">1</text>
+    <path d="M570 153V243" stroke="#9fb7ce" stroke-dasharray="3 4"/>
+    <text x="570" y="266" font-size="23" fill="#f4f8ff" text-anchor="middle">0</text>
+    <path d="M660 153V243" stroke="#9fb7ce" stroke-dasharray="3 4"/>
+    <text x="660" y="266" font-size="23" fill="#f4f8ff" text-anchor="middle">1</text>
+    <path d="M750 153V243" stroke="#9fb7ce" stroke-dasharray="3 4"/>
+    <text x="750" y="266" font-size="23" fill="#f4f8ff" text-anchor="middle">1</text>
+    <path d="M840 153V243" stroke="#9fb7ce" stroke-dasharray="3 4"/>
+    <text x="840" y="266" font-size="23" fill="#f4f8ff" text-anchor="middle">0</text>
+    <text x="25" y="102" fill="#ccabff">CS_n</text>
+    <path d="M120 80H165V110H930V80H975" fill="none" stroke="#ccabff" stroke-width="3.5" stroke-linejoin="round"/>
+    <text x="25" y="160" fill="#5fd5ff">SCK</text>
+    <path d="M120 168H210V138H255V168H300V138H345V168H390V138H435V168H480V138H525V168H570V138H615V168H660V138H705V168H750V138H795V168H840V138H885V168H975" fill="none" stroke="#5fd5ff" stroke-width="3.5" stroke-linejoin="round"/>
+    <text x="25" y="218" fill="#64e6b7">MOSI</text>
+    <path d="M120 226H165V196H255V226H435V196H525V226H615V196H795V226H975" fill="none" stroke="#64e6b7" stroke-width="3.5" stroke-linejoin="round"/>
+    <circle cx="210" cy="196" r="5" fill="#f4f8ff" stroke="#0c1929" stroke-width="2"/>
+    <circle cx="300" cy="226" r="5" fill="#f4f8ff" stroke="#0c1929" stroke-width="2"/>
+    <circle cx="390" cy="226" r="5" fill="#f4f8ff" stroke="#0c1929" stroke-width="2"/>
+    <circle cx="480" cy="196" r="5" fill="#f4f8ff" stroke="#0c1929" stroke-width="2"/>
+    <circle cx="570" cy="226" r="5" fill="#f4f8ff" stroke="#0c1929" stroke-width="2"/>
+    <circle cx="660" cy="196" r="5" fill="#f4f8ff" stroke="#0c1929" stroke-width="2"/>
+    <circle cx="750" cy="196" r="5" fill="#f4f8ff" stroke="#0c1929" stroke-width="2"/>
+    <circle cx="840" cy="226" r="5" fill="#f4f8ff" stroke="#0c1929" stroke-width="2"/>
+  </g>
+</svg>

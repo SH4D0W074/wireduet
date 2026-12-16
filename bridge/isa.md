@@ -1,0 +1,162 @@
+# Two programs, one instruction set
+
+Each engine has a private 32 × 16-bit program store and issues at most one
+instruction per clock. The engines exchange bytes through two FIFOs, one
+per direction. See [the examples](README.md) for pin timing and the
+[host interface](host.md) for loading, routing and diagnostics.
+
+## Example programs
+
+**Engine A — [receive UART](programs/uart_rx.asm)**
+
+```text
+repeat:
+    wait for RX low
+    check again half a bit later
+    if RX is high, restart                         # short pulse
+    sample eight data bits, one bit apart, LSB first
+    check the stop bit one bit later
+    if RX is low, wait for high and restart       # discard bad frame
+    send the assembled byte to the other engine
+```
+
+**Engine B — [send SPI](programs/spi_tx.asm)**
+
+```text
+hold CS_n high and SCK low
+repeat:
+    take one byte from the other engine, waiting if empty
+    for each bit, MSB first:
+        drive CS_n low, SCK low and the next data bit together
+        after five ticks raise SCK, keeping data stable
+        spend the next five ticks holding SCK high and looping
+    lower SCK, hold CS_n low for five more ticks, then release CS_n
+```
+
+**Engine B alternative — [send I²C](programs/i2c_tx.asm)**
+
+```text
+set a 2,000-tick limit on each pin wait
+repeat:
+    release SDA and SCL, wait for a queued payload and an idle bus
+    load the address byte 0xa0 and generate START
+    call send, then check the address ACK
+    consume one queued payload
+    if the address was accepted, call send again and check the data ACK
+    pulse the NACK output on either rejection
+    generate STOP
+
+send:
+    send eight bits MSB first, waiting for SCL high on each bit
+    release SDA, clock the ACK bit and return with SCL high
+```
+
+## What the loops require
+
+| Requirement | Mechanism |
+| --- | --- |
+| Find a start bit, reject glitches and check the stop bit | `WAIT` stalls on an input level. `BR` tests it once. |
+| Visit exactly eight bits with predictable timing | `COUNT` and `LOOP` use a local counter. `JMP` repeats the frame. |
+| Assemble and serialise a byte in different bit orders | `IN` and `OUT` share one 8-bit shift register per engine. |
+| Change MOSI and SCK together while keeping CS_n asserted | `OUT` changes data and controls on the same edge. `SET` changes only controls. |
+| Transfer each complete byte exactly once | `PUSH` and `PULL` stall on full and empty queues. Queue occupancy provides the wake-up event. |
+| Change direction and value on the same clock | `DRIVE` updates all four values and enables together. |
+| Preserve a queued payload while sending the I²C address | `WAITRX` waits without consuming. `LDI` supplies the address. |
+| Share a byte sender between address and data | `CALL` and `RET` use one return register. |
+| Recover from stuck pins | `TIMEOUT` limits pin waits. The host can restart after a fault. |
+
+Each engine has a 5-bit PC, a 5-bit return address, one loop counter, a
+delay counter, a pin-wait limit and countdown, one byte register and
+four output values with individual enables. Both engines fetch in parallel.
+
+## Binary format
+
+Bits 15–12 hold the opcode. The usual format has a four-bit argument
+in bits 11–8 and an eight-bit delay or destination in bits 7–0. The table
+specifies the exceptions. Destinations are word addresses 0–31. Unused
+bits must be zero. Opcodes 0 and F are illegal. The [assembler](assembler.py)
+accepts whitespace-separated operands, `#` comments and case-sensitive
+labels naming the next instruction. An optional trailing `[extra_ticks]`
+sets a delay of 0–255 on WAIT, COUNT, IN, PUSH, PULL, OUT, SET and WAITRX.
+DRIVE accepts 0–15 extra ticks. All other instructions take no delay.
+
+| Hex | Assembly | Argument | Behaviour on the issuing tick |
+| --- | --- | --- | --- |
+| 1 | `WAIT pin level` | `2 × pin + level` | Advance only when the synchronised input matches. |
+| 2 | `BR pin level label` | `2 × pin + level` | Jump if the sampled input matches, otherwise advance. |
+| 3 | `COUNT n` | `n − 1` | Load 1 to 16 iterations. |
+| 4 | `IN pin order` | `2 × pin + lsb` | Shift one sampled bit into the byte register. |
+| 5 | `LOOP label` | 0 | Decrement the count and branch if the result is nonzero. |
+| 6 | `PUSH` | 0 | Enqueue the byte for the other engine, preserving the register. |
+| 7 | `PULL` | 0 | Consume the oldest incoming byte into the register. |
+| 8 | `OUT order controls` | `8 × lsb + controls` | Drive a bit and all three control outputs, then shift with zero fill. |
+| 9 | `SET controls` | `controls` | Set all three controls and hold the data output. |
+| A | `JMP label` | 0 | Jump unconditionally. |
+| A | `CALL label` | 1 | Save PC + 1 modulo 32 and jump. A nested call overwrites the return address. |
+| A | `RET` | 2 | Jump to the return register. Bits 7–0 must be zero. |
+| B | `DRIVE values enables` | `values` | Set output values and enables together. Bits 7–4 hold enables and bits 3–0 hold delay. Preserve the byte register. |
+| C | `TIMEOUT n` | Part of `n` | Bits 11–0 set the per-WAIT limit, 0–4095 ticks. Zero disables it. |
+| D | `LDI byte` | 0 | Load bits 7–0 into the byte register. |
+| E | `WAITRX` | 0 | Advance only when the incoming FIFO has data. Leave it queued. |
+
+Pins index the eight synchronised inputs. The order flag is 1 for `LSB`
+and 0 for `MSB`. For LSB-first input, shift right and insert at bit 7.
+For LSB-first output, drive bit 0 and shift right. MSB-first reverses
+those directions. For example, `OUT MSB 0b000 [4]` encodes as `0x8004`.
+
+Output bit 0 is data. Bits 1–3 are controls 0–2. `SET` and `OUT` preserve
+the enables. For example, `DRIVE 3 7` encodes as `0xb370`, enables the
+lowest three outputs, sets data and control 0 high and sets control 1 low.
+With the I²C routes this releases both bus lines and deasserts NACK.
+
+## Clock and queue rules
+
+* At tick `t` each engine sees the external input from `t − 2` and the queue
+  state before the edge. The output trace records values just after the edge.
+* An instruction with delay `d` commits its effects at issue and the next
+  instruction can issue at `t + 1 + d`. Both outcomes of any branch cost
+  one tick. A stalled instruction retries every tick, with no effects or delay
+  until it succeeds. There is no branch penalty in this model.
+* Each direction has an independent two-byte FIFO. A push to an empty queue
+  becomes readable next tick. A full queue stalls a push even if a pull frees
+  space that tick. A queue with one byte can accept both transfers together.
+* A nonzero `TIMEOUT n` persists until changed or execution is reset.
+  Each `WAIT` starts with the full budget. A match on sample `n` succeeds.
+  A miss on that sample faults. Post-match delays and FIFO stalls on
+  `PUSH`, `PULL` or `WAITRX` do not spend that budget.
+* Runtime reset (`run=0` on the pair) empties queues, clears the PC, link,
+  counters, timeout limit, byte and output enables, primes the input
+  synchroniser high and restores idle values. It retains programs.
+  Cold reset also invalidates both program stores.
+* Unloaded fetches, unsupported opcodes, nonzero reserved bits, inactive
+  `LOOP` and expired waits fault. The pair synchronously clears both engines
+  and queues on that edge and releases the pins. The execution fault and
+  any timeout flags stay high until STOP or reset. The model raises
+  `WaitTimeout` for a timeout and `RuntimeError` for other execution errors.
+
+## Timing budget at 10 MHz
+
+**UART.** One bit is about 86.806 ticks. Take the first synchronised low as
+tick 0. The start check issues at 43. `COUNT 8 [85]` at 44 puts the first
+sample at 130. Each `IN [85]` plus `LOOP` costs 87 ticks, so sample eight
+is at 739 and the stop check is at 826. `PUSH` issues at 827. With an idle
+consumer, `PULL` issues at 828, `COUNT` at 829 and the first `OUT` at 830.
+Add two input synchroniser ticks to relate this to the raw start.
+
+**SPI.** Relative to the first `OUT`, each ten-tick bit uses five ticks
+for `OUT [4]`, four for `SET [3]` and one for `LOOP`. The eighth loop exits
+on tick 79. The final `SET [4]` lowers SCK on tick 80 and the idle `SET`
+releases CS_n on tick 85. There is no FIFO access inside a transaction.
+
+**I²C.** In the data loop, `SET 0 [2]` takes three ticks and `OUT MSB 0 [12]`
+takes thirteen. SCL stays low for sixteen ticks. `SET 1` releases SCL.
+With ideal pull-ups the high level is visible to `WAIT 2 1` three ticks
+after release. Its five extra ticks and the loop instruction put the
+next falling edge ten ticks after release. Stretching extends the period.
+ACK, START and STOP have separate schedules.
+
+Simulation checks these schedules. Physical timing analysis must still verify
+instruction fetch, branch selection and the shared fault path at the target
+clock period. A stalled producer can miss incoming UART data, since the
+external sender has no flow control. A production design needs an explicit
+overrun policy.

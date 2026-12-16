@@ -1,0 +1,89 @@
+# WireDuet
+
+[![Verify WireDuet](https://github.com/SH4D0W074/wireduet/actions/workflows/test.yaml/badge.svg?branch=main)](https://github.com/SH4D0W074/wireduet/actions/workflows/test.yaml)
+[![Datasheet](https://github.com/SH4D0W074/wireduet/actions/workflows/docs.yaml/badge.svg?branch=main)](https://github.com/SH4D0W074/wireduet/actions/workflows/docs.yaml)
+
+**A programmable two-engine protocol emulator in Verilog.** WireDuet can receive the next UART byte while it is still clocking out the previous one. Change the transmit program and GPIO routing over the host SPI port to switch from SPI to I²C on the same hardware.
+
+[Architecture and results](bridge/README.md) · [Instruction set](bridge/isa.md) · [Host SPI guide](bridge/host.md) · [Pinout and wiring](docs/info.md)
+
+## One byte through two engines
+
+Send `0x96` at 115,200 baud. Engine A samples the UART data bits in the order `01101001`, checks the stop bit and queues the byte. Engine B reads it once and sends `10010110` on SPI, most significant bit first. In the first simulated transaction, chip select falls seven clocks after the UART stop-bit centre. The host is idle throughout.
+
+![Simulated SPI transfer of 0x96. Chip select stays low for 85 ticks. Eight rising SCK edges sample MOSI as 10010110.](docs/uart-spi.svg)
+
+The [waveform generator](bridge/waveform.py) plots the checked model trace. The [full-chip test](bridge/test_chip_rtl.py) loads both programs through the package pins, checks the SPI burst, stops the engines and reloads them for I²C without resetting the chip.
+
+| Program | Engine | Words used | What it does at 10 MHz |
+| --- | --- | ---: | --- |
+| [UART receiver](bridge/programs/uart_rx.asm) | A | 10 / 32 | Receives 8N1 and rejects short starts and bad stops |
+| [SPI transmitter](bridge/programs/spi_tx.asm) | B | 9 / 32 | Sends one byte per mode-0 transaction at 1 MHz |
+| [I²C controller](bridge/programs/i2c_tx.asm) | B | 31 / 32 | Writes one byte to address `0x50`, checks ACKs and handles clock stretching |
+
+## Hardware
+
+```mermaid
+flowchart LR
+    Host[Host SPI] --> Loader[Loader and readback]
+    Loader --> A[Engine A]
+    Loader --> B[Engine B]
+    RX[UART RX] --> Sync[Input synchroniser]
+    Sync --> A
+    Sync --> B
+    Sync --> Capture[Edge timestamp]
+    A --> AB[Two-byte FIFO]
+    AB --> B
+    B --> BA[Two-byte FIFO]
+    BA --> A
+    AB --> CRC[CRC-8]
+    A --> GPIO[GPIO routing]
+    B --> GPIO
+    GPIO --> Bus[SPI or I²C]
+```
+
+Both engines execute the same instruction set from independent 32 × 16-bit stores. Each can read all eight pins and change its four output values and enables in a single instruction. The routing registers select which engine drives each pin and whether a high bit drives the line or releases it.
+
+A blocked pin wait can fault both engines and release all outputs. The I²C example sets a 200 µs timeout per wait. The two-byte queues absorb short stalls. Prolonged stalls can lose incoming UART data because the sender has no flow control.
+
+## Try it
+
+The cycle model, assembler and host frame generator need Python 3.10 or newer. Run these from the repository root.
+
+```sh
+python3 -m bridge.demo
+python3 -m unittest bridge.test_i2c -v
+python3 -m bridge.host uart-i2c
+```
+
+The first command reports SPI timing for `96 00 FF 53`. The second runs a simulated I²C target. The third prints the four-byte host frames needed to load the I²C preset. For a physical SPI adapter, see [verified loading](bridge/host.md).
+
+Install GNU Make and Icarus Verilog to run the RTL suite. Add Yosys for the synthesised pair and cocotb for the Tiny Tapeout test.
+
+```sh
+make -C bridge test
+make -C bridge chip-waves
+make -C bridge gates
+python3 -m pip install -r test/requirements.txt
+make -C test
+```
+
+## Silicon and verification status
+
+WireDuet targets the [Jane Street protocol emulator competition](https://blog.janestreet.com/protocol-emulator-asic-competition/) using the [Tiny Tapeout IHP template](https://github.com/TinyTapeout/ttihp-verilog-template/tree/3b87b05b738e62103995470f655c4d218d6407fb). The design requests 8 × 4 tiles on IHP CMOS5L with a 100 ns clock period.
+
+| Check | Local result |
+| --- | --- |
+| Model, assembler, host and RTL suite | 60 tests passed |
+| Generic and IHP engine-pair netlists | 6 tests passed on each |
+| Full IHP netlists with and without CRC | 7 tests passed on each |
+| [Tiny Tapeout cocotb test](test/README.md) | Passed on RTL and the mapped pre-layout netlist |
+| Place and route, timing closure and Tiny Tapeout precheck | Pending |
+
+The default mapping has 1,443 flip-flops and about 0.1305 mm² of standard cells before routing. See [how the tests work](docs/verification.md) and [synthesis commands and caveats](bridge/README.md#verification-and-synthesis).
+
+The [verification workflow](.github/workflows/test.yaml) runs on pushes to `main` and pull requests. It saves the pin traces as downloadable artifacts. The [GDS workflow](.github/workflows/gds.yaml) can be started manually for physical builds, precheck and post-route gate simulation.
+
+## License
+
+[Apache License 2.0](LICENSE).
