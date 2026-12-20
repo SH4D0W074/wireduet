@@ -36,7 +36,7 @@
 
   "//": "Split long signal branches after global routing, before antenna diodes add loads.",
   "RUN_POST_GRT_DESIGN_REPAIR": true,
-  "GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH": 400,
+  "GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH": 200,
 
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
 

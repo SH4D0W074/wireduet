@@ -104,7 +104,19 @@ These results apply to the [clock-fixed build](docs/physical-design.md) before `
 
 The layout uses **15.36% of the core** before filler. Four intermediate clock buffers reduced the root's fanout from 16 to 4. The [build report](docs/physical-design.md) compares the two layouts and their timing margins. See [how the tests work](docs/verification.md) and [synthesis commands](bridge/README.md#verification-and-synthesis).
 
-The [verification workflow](.github/workflows/test.yaml) runs on pushes to `main` and pull requests. It saves the pin traces as downloadable artifacts. The [GDS workflow](.github/workflows/gds.yaml) can be started manually for physical builds, precheck and post-route gate simulation.
+The [verification workflow](.github/workflows/test.yaml) runs on pushes to `main` and pull requests. It saves the pin traces as downloadable artifacts.
+
+### Fast physical check
+
+The [diagnostic workflow](.github/workflows/physical.yaml) runs on pull requests that change `src/`, `info.yaml`, the checker or its workflow. It also supports manual dispatch. It routes the chip, extracts parasitics and checks setup, hold, fanout, slew and capacitance at all three corners. The job summary names violating pins. The artifact contains the routed netlist, DEF, reports and metrics, including diagnostic files when a check fails.
+
+To repeat the [checks](tools/check_physical.py), extract the physical artifact or the full build's `GDS_logs` and run this from the repository root.
+
+```sh
+python3 tools/check_physical.py /path/to/extracted/runs/wokwi
+```
+
+For release candidates, run the [full GDS workflow](.github/workflows/gds.yaml) manually on the same revision. The fast check stops before GDS generation, Magic DRC, LVS, Tiny Tapeout precheck and gate-level simulation.
 
 ## License
 
