@@ -105,16 +105,31 @@ class PairRTLTests(unittest.TestCase):
         swap = "IN {} LSB\nPUSH\nPULL\nOUT MSB 7\nJMP start"
         a = assemble("start:\n" + send + receive + swap.format(0))
         b = assemble("start:\n" + receive + send + swap.format(1))
-        ref = Pair(a, b, idle_controls=(0, 2))
         rng = Random(19)
         pins = [rng.randrange(256) for _ in range(41 * 50)]
         setup = load(a, b)
-        rows = run_pair(setup + [RUN | p for p in pins])
-        for tick, (p, actual) in enumerate(zip(pins, rows[len(setup):])):
-            ref.step(p)
-            expected = ((ref.a.controls << 5) | (ref.a.data << 4)
-                        | (ref.b.controls << 1) | ref.b.data)
-            self.assertEqual(actual, expected, f"tick {tick}")
+        for slow in range(4):
+            with self.subTest(slow=slow):
+                ref = Pair(a, b, idle_controls=(0, 2), slow=slow)
+                rows = run_pair(setup + [(slow << 33) | RUN | p for p in pins])
+                for tick, (p, actual) in enumerate(zip(pins, rows[len(setup):])):
+                    ref.step(p)
+                    expected = ((ref.a.controls << 5) | (ref.a.data << 4)
+                                | (ref.b.controls << 1) | ref.b.data)
+                    self.assertEqual(actual, expected, f"tick {tick}")
+
+    def test_peer_fault_and_phase_restart(self):
+        # B faults on its second instruction. Even when A is paused its
+        # driven value must park on the fault edge. STOP always resets phase.
+        setup = load(assemble("SET 3\nhold: JMP hold"), assemble("SET 7"))
+        slow_a, both = 1 << 33, 3 << 33
+        run = RUN | both
+        vectors = [RUN | slow_a] * 2 + [both]
+        expected = [0x6e, FAULT | IDLE, IDLE]
+        for length in range(1, 8):
+            vectors += [run] * length + [both]
+            expected += [0x6e] * min(length, 6) + [FAULT | IDLE] * (length // 7) + [IDLE]
+        self.assertEqual(run_pair(setup + vectors)[len(setup):], expected)
 
     def test_load_protection_fault_and_reset(self):
         a = assemble("SET 3\nJMP parked\nparked: JMP parked")

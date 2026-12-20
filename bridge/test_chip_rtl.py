@@ -7,7 +7,7 @@ import unittest
 
 from bridge.assembler import assemble
 from bridge.contract import PAYLOAD, check_spi, uart_stimulus
-from bridge.host import Cmd, Status, frame, image, load, sequence
+from bridge.host import Cmd, SPEED_REG, Status, frame, image, load, sequence
 from bridge.rtl_sim import HAS_ICARUS, ROOT, simulate
 from bridge.test_programs import uart_frames
 
@@ -29,7 +29,10 @@ STRETCH = stretch(65)  # Original 80-tick target hold after the falling edge.
 class Bench:
     """Build a clock vector and retain the sample indices of host replies."""
 
-    def __init__(self):
+    def __init__(self, *, system_mhz=10):
+        if system_mhz not in (10, 60):
+            raise ValueError("Expected a 10 or 60 MHz system clock")
+        self.system_mhz = system_mhz
         self.steps = [IDLE ^ RESET_N] * 4 + [IDLE] * 6
         self.target = 0
 
@@ -68,7 +71,8 @@ class Bench:
         else:
             sources = sorted(str(p) for p in (ROOT.parent / "src").glob("*.v"))
         text = "".join(f"{v:x}\n" for v in self.steps)
-        rows = simulate("chip_tb", [*sources, "tb/chip_tb.v"], text, waves=waves)
+        args = ("+clock60",) if self.system_mhz == 60 else ()
+        rows = simulate("chip_tb", [*sources, "tb/chip_tb.v"], text, waves=waves, plusargs=args)
         if len(rows) != len(self.steps):
             raise AssertionError("Incomplete pin trace")
         self.trace = [int(row, 16) for row in rows]
@@ -130,9 +134,43 @@ def i2c_frames(trace):
 
 @unittest.skipUnless(HAS_ICARUS, "requires Icarus Verilog")
 class ChipTests(unittest.TestCase):
+    def test_engine_speed_register(self):
+        bus = Bench(system_mhz=60)
+        initial = bus.command(Cmd.READ, SPEED_REG)
+        config = {0: 0xa000, 32: 0xa000, SPEED_REG: 3}  # Two parked loops
+        log = bus.program(config)
+        first = bus.command(Cmd.READ, 0x4c)
+        bus.hold(13)
+        second = bus.command(Cmd.READ, 0x4c)
+        bus.command(Cmd.WRITE, SPEED_REG, 1)
+        live = bus.command(Cmd.READ, SPEED_REG)
+        locked = bus.command(Cmd.STATUS)
+        bus.command(Cmd.STOP)
+        bus.command(Cmd.ERASE)
+        retained = bus.command(Cmd.READ, SPEED_REG)
+        bus.command(Cmd.CLEAR)
+        # Bypass the host library to send a word with a reserved bit set.
+        bus.send(bytes([Cmd.WRITE, SPEED_REG, 0, 4]))
+        invalid = bus.command(Cmd.STATUS)
+        unchanged = bus.command(Cmd.READ, SPEED_REG)
+        bus.command(Cmd.WRITE, SPEED_REG, 2)
+        updated = bus.command(Cmd.READ, SPEED_REG)
+        bus.steps.extend([IDLE ^ RESET_N] * 3)
+        bus.hold(6)
+        after_reset = bus.command(Cmd.READ, SPEED_REG)
+        bus.run()
+        bus.verify(config, log)
+        self.assertEqual([bus.read(s) for s in (initial, live, retained, unchanged,
+                                                updated, after_reset)], [0, 3, 3, 3, 2, 0])
+        self.assertTrue(bus.read(locked) & Status.COMMAND_ERROR)
+        self.assertTrue(bus.read(invalid) & Status.COMMAND_ERROR)
+        # The free-running timestamp still measures system clocks.
+        self.assertEqual(bus.read(second) - bus.read(first), second[0] - first[0])
+
     def test_protocol_switch(self):
         bus = Bench()
-        spi, i2c = image("uart-spi"), image("uart-i2c")
+        spi = image("uart-spi", system_mhz=bus.system_mhz)
+        i2c = image("uart-i2c", system_mhz=bus.system_mhz)
         load_spi = bus.program(spi)
         first = bus.uart(uart_stimulus())
         bus.command(Cmd.STOP)
@@ -153,7 +191,7 @@ class ChipTests(unittest.TestCase):
 
     def test_uart_overload(self):
         bus = Bench()
-        config = image("uart-i2c")
+        config = image("uart-i2c", system_mhz=bus.system_mhz)
         log = bus.program(config)
         cases = []
         levels = uart_stimulus()  # Preserve fractional UART phase across frames.
@@ -188,7 +226,7 @@ class ChipTests(unittest.TestCase):
 
     def test_sustained_overload_and_recovery(self):
         bus = Bench()
-        bus.program(image("uart-i2c"))
+        bus.program(image("uart-i2c", system_mhz=bus.system_mhz))
         bus.target = TARGET | stretch(1600)  # Every transaction, below WAIT timeout.
         stream = bus.uart(chain(repeat(1, 20), uart_frames(range(24)), repeat(1, 5500)))
         bus.target = TARGET
@@ -229,7 +267,7 @@ class ChipTests(unittest.TestCase):
     def test_i2c_nack_stretch_and_timeout(self):
         bus = Bench()
         bus.target = TARGET
-        bus.program(image("uart-i2c"))
+        bus.program(image("uart-i2c", system_mhz=bus.system_mhz))
         traces = []
         for mode in (0, STRETCH, NACK_ADDR, NACK_DATA, 0):
             bus.target = TARGET | mode
@@ -341,7 +379,7 @@ class ChipTests(unittest.TestCase):
         bus = Bench()
         results = []
         for cfg in (0x0007, 0xff1d):
-            program = image()
+            program = image(system_mhz=bus.system_mhz)
             program[0x49] = cfg
             bus.program(program)
             bus.uart(chain(uart_frames(b"123456789"), repeat(1, 200)))

@@ -39,31 +39,63 @@ class Status(IntFlag):
 
 PROGRAMS = Path(__file__).with_name("programs")
 PRESETS = {"uart-spi": "spi_tx.asm", "uart-i2c": "i2c_tx.asm"}
+SPEED_REG = 0x4D
+RECEIVERS = {
+    # Engine A MHz, baud, per-frame grant
+    (10, 115_200, False): "uart_rx.asm",
+    (10, 115_200, True): "uart_rx_grant.asm",
+    (60, 115_200, False): "uart_rx_60mhz.asm",
+    (60, 1_000_000, False): "uart_rx_60mhz_1m.asm",
+}
 
 
 def frame(cmd, addr=0, data=0) -> bytes:
     """Encode one request. Only WRITE carries data."""
     cmd = Cmd(cmd)
-    if not 0 <= addr <= 0x4C or not 0 <= data <= 0xFFFF:
+    if not 0 <= addr <= SPEED_REG or not 0 <= data <= 0xFFFF:
         raise ValueError("register address or data out of range")
     if cmd == Cmd.WRITE:
-        if addr > 0x49:
+        if 0x4A <= addr <= 0x4C:
             raise ValueError("read-only register")
-        if 0x40 <= addr <= 0x48 and data > 0x1F:
+        if (0x40 <= addr <= 0x48 and data > 0x1F) or (addr == SPEED_REG and data > 3):
             raise ValueError("reserved configuration bits")
     elif data or (cmd != Cmd.READ and addr):
         raise ValueError(f"unexpected operands for {cmd.name}")
     return bytes((cmd, addr)) + data.to_bytes(2, "big")
 
 
-def image(preset="uart-spi", *, grant=False) -> dict[int, int]:
-    """Assemble both programs and explicitly configure all eight GPIOs."""
+def speed_bits(system_mhz=60, a_mhz=10, b_mhz=10) -> int:
+    """Encode the engine enables for a board already supplying system_mhz."""
+    if system_mhz not in (10, 60):
+        raise ValueError("system clock must be 10 or 60 MHz")
+    if a_mhz not in (10, system_mhz) or b_mhz not in (10, system_mhz):
+        raise ValueError(f"engine rates must be 10 or 60 MHz and cannot exceed {system_mhz} MHz")
+    return int(a_mhz != system_mhz) | (int(b_mhz != system_mhz) << 1)
+
+
+def image(preset="uart-spi", *, grant=False, system_mhz=60, a_mhz=10, b_mhz=10,
+          baud=115_200) -> dict[int, int]:
+    """Assemble both programs and configure GPIOs and engine rates in MHz."""
     if preset not in PRESETS:
         raise ValueError(f"unknown preset {preset!r}")
-    registers = {}
-    receiver = "uart_rx_grant.asm" if grant else "uart_rx.asm"
-    for base, name in [(0, receiver), (DEPTH, PRESETS[preset])]:
-        registers.update(enumerate(assemble((PROGRAMS / name).read_text()), base))
+    slow = speed_bits(system_mhz, a_mhz, b_mhz)
+    if preset == "uart-i2c" and (b_mhz != 10 or baud != 115_200):
+        raise ValueError("uart-i2c requires B at 10 MHz and UART at 115200 baud")
+    if grant and a_mhz != 10:
+        raise ValueError("per-frame grant requires A at 10 MHz")
+    receiver = RECEIVERS.get((a_mhz, baud, grant))
+    if receiver is None:
+        raise ValueError("use 115200 baud, or 1000000 baud with A at 60 MHz")
+    registers = dict(enumerate(assemble((PROGRAMS / receiver).read_text())))
+    tx = assemble((PROGRAMS / PRESETS[preset]).read_text())
+    if preset == "uart-i2c" and slow & 2:
+        # On /6, the full-rate synchronizer returns SCL high on the next
+        # engine tick instead of the third. Keep the data, ACK and STOP
+        # high intervals unchanged, without moving the first WAIT sample.
+        delays = dict(zip(assemble("WAIT 2 1 [5]\nWAIT 2 1 [8]"),
+                          assemble("WAIT 2 1 [7]\nWAIT 2 1 [10]")))
+        tx = tuple(delays.get(word, word) for word in tx)
+    registers.update(enumerate(tx, DEPTH))
     # GPIO0 is RX. GPIO1..3 carry B.data, B.control0 and B.control1.
     od = 0x08 if preset == "uart-i2c" else 0
     # Optional UIO4 = A.data, one launch per grant.
@@ -71,6 +103,7 @@ def image(preset="uart-spi", *, grant=False) -> dict[int, int]:
     registers.update(enumerate(routes, 0x40))
     registers[0x48] = 0       # Capture disabled
     registers[0x49] = 0x07    # CRC seed 0, polynomial 0x07
+    registers[SPEED_REG] = slow  # STOP and ERASE retain the previous selection.
     return registers
 
 
@@ -117,8 +150,20 @@ def main(argv=None):
     parser.add_argument("preset", choices=PRESETS, nargs="?", default="uart-spi")
     parser.add_argument("--grant", action="store_true",
                         help="require the sender to wait for a new UIO4 grant per frame")
+    parser.add_argument("--system-mhz", type=int, choices=(10, 60), default=60,
+                        help="clock supplied by the board (default 60 MHz)")
+    parser.add_argument("--a-mhz", type=int, choices=(10, 60), default=10,
+                        help="UART engine rate (default 10 MHz)")
+    parser.add_argument("--b-mhz", type=int, choices=(10, 60), default=10,
+                        help="output engine rate (default 10 MHz, I2C requires 10)")
+    parser.add_argument("--baud", type=int, choices=(115_200, 1_000_000), default=115_200,
+                        help="UART input baud (default 115200, 1000000 requires uart-spi and A at 60 MHz)")
     args = parser.parse_args(argv)
-    for request in sequence(image(args.preset, grant=args.grant)):
+    try:
+        registers = image(**vars(args))
+    except ValueError as exc:
+        parser.error(str(exc))
+    for request in sequence(registers):
         print(request.hex())
 
 

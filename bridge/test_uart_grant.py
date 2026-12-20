@@ -17,7 +17,7 @@ GRANT, GRANT_OE = 1 << 4, 1 << 28
 
 class GrantTests(unittest.TestCase):
     def test_full_fifo_holds_one_more_frame(self):
-        config = image("uart-spi", grant=True)
+        config = image("uart-spi", grant=True, system_mhz=10)
         receiver = [config[i] for i in sorted(config) if i < 32]
         dut = Pair(receiver, assemble("WAIT 7 0\nPULL\nend: JMP end"))
         dut.step(0xff)
@@ -40,7 +40,7 @@ class GrantTests(unittest.TestCase):
     @unittest.skipUnless(HAS_ICARUS, "requires Icarus Verilog")
     def test_reactive_sender_under_stretch(self):
         bus = Bench()
-        config = image("uart-i2c", grant=True)
+        config = image("uart-i2c", grant=True, system_mhz=10)
         log = bus.program(config)
         first = len(bus.steps)
         bus.target = TARGET | stretch(1600)
@@ -79,7 +79,7 @@ class GrantTests(unittest.TestCase):
     def test_restart_discards_blocked_frame(self):
         bus = Bench()
         bus.target = TARGET
-        config = image("uart-i2c", grant=True)
+        config = image("uart-i2c", grant=True, system_mhz=10)
         config[0x20] = assemble("WAIT 7 0")[0]  # Park B before it consumes anything.
         bus.program(config)
         bus.uart(uart_frames(PAYLOAD[:3]))

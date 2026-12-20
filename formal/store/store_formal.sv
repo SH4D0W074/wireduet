@@ -39,10 +39,10 @@ module store_formal (
     // Bypass the host's write filter in a second instance. The parallel
     // port must independently block both write strobes while running.
     bridge_pair live (
-        .clk(clk), .reset(1'b0), .run(1'b1),
+        .clk(clk), .reset(1'b0), .run(1'b1), .slow(data[1:0]),
         .load_we(dut.commit), .load_addr(addr[5:0]), .load_word(data),
         .pins(uio_in), .out_a(), .out_b(), .oe_a(), .oe_b(), .read_word(),
-        .synced(), .byte_valid(), .byte_data(), .timeout(), .fault()
+        .synced(), .byte_valid(), .byte_data(), .tx_drop(), .timeout(), .fault()
     );
     always @* begin
         parallel_lock: assert (!live.store_a.write && !live.store_b.write);
@@ -52,6 +52,43 @@ module store_formal (
     always @(posedge clk) begin
         if (reset || stop) run <= 0;
         else if (control && dut.cmd == 8'h03) run <= 1;
+    end
+
+    // A stopped ERASE clears the programs but preserves the speed setting.
+    wire speed_write = dut.commit && dut.cmd == 8'h01 && addr == 8'h4d;
+    wire speed_read = dut.commit && read && addr == 8'h4d && data == 0;
+    wire bad_speed = speed_write && (run || data > 3);
+    reg [1:0] slow;
+    always @(posedge clk) begin
+        if (reset) slow <= 0;
+        else if (speed_write && !bad_speed) slow <= data[1:0];
+        if (started && $past(!reset && bad_speed))
+            speed_rejected: assert (dut.command_error);
+        if (started && $past(!reset && (speed_read || (speed_write && !bad_speed))))
+            speed_accepted: assert (dut.command_error == $past(dut.command_error));
+    end
+
+    // Count skipped edges down independently of the RTL's shared phase.
+    // The first edge after a restart must enable both engines immediately.
+    wire fetching = run && !stop && !reset;
+    wire advance = fetching && !dut.fault && !dut.pair.fault_now_a && !dut.pair.fault_now_b;
+    reg [2:0] skip;
+    always @(posedge clk) begin
+        if (!advance) skip <= 0;
+        else if (skip == 0) skip <= 5;
+        else skip <= skip - 1'b1;
+    end
+    always @* begin
+        if (started) begin
+            speed_config: assert (dut.slow == slow && dut.pair.slow == slow);
+            if (read && addr == 8'h4d)
+                speed_readback: assert (dut.rdata == {14'd0, slow});
+            shared_clear: assert (dut.pair.clear_exec == !advance);
+            phase_range: assert (skip <= 5);
+            phase_count: assert (dut.pair.phase == (skip == 0 ? 3'd0 : 3'd6 - skip));
+            cadence_a: assert (dut.pair.tick_a == (!slow[0] || skip == 0));
+            cadence_b: assert (dut.pair.tick_b == (!slow[1] || skip == 0));
+        end
     end
 
     // The reference uses host commands, never the RAM's write enables.
@@ -107,7 +144,6 @@ module store_formal (
     end
 
     // Include the result of each control operation in its witness.
-    wire fetching = run && !stop && !reset;
     wire both = loaded_a && loaded_b;
     wire readback_a = read && !run && addr == addr_a && !dut.commit;
     wire readback_b = read && !run && addr == addr_b && !dut.commit;
@@ -117,6 +153,14 @@ module store_formal (
     always @(posedge clk) begin
         attempted <= started && rejected;
         if (started && !reset && $past(started)) begin
+            if (advance) begin
+                slow_a: cover (!dut.pair.tick_a && dut.pair.tick_b);
+                slow_b: cover (dut.pair.tick_a && !dut.pair.tick_b);
+                both_resume: cover ($past(advance && skip == 1) && slow == 3 &&
+                                    dut.pair.tick_a && dut.pair.tick_b);
+            end
+            speed_locked: cover ($past(!reset && run && !dut.command_error && speed_write && data == 0) &&
+                                 read && addr == 8'h4d && dut.rdata != 0 && dut.command_error);
             if (fetching && dut.pair.pc_a == slot && dut.pair.pc_b == slot) begin
                 separate_banks: cover (both && dut.pair.instr_a != dut.pair.instr_b);
                 valid_zero: cover (slot == 31 && dut.pair.valid_a &&

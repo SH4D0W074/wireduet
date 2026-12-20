@@ -27,7 +27,7 @@ class PeripheralBench(Bench):
         super().__init__()
         self.mode = mode
         self.extra_ticks = extra_ticks
-        self.registers = image(mode)
+        self.registers = image(mode, system_mhz=self.system_mhz)
         if patch:
             self.registers.update(patch)
         self.log = self.program(self.registers)

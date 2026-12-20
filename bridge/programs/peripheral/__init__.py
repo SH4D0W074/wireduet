@@ -3,9 +3,10 @@
 from pathlib import Path
 
 from bridge.assembler import DEPTH, assemble
+from bridge.host import SPEED_REG, speed_bits
 
 
-def image(mode: str) -> dict[int, int]:
+def image(mode: str, *, system_mhz=60) -> dict[int, int]:
     """Keep A and the pin routes fixed. Select only the program for B."""
     programs = {"relay": "uart_relay.asm", "local": "exchange.asm"}
     if mode not in programs:
@@ -18,4 +19,5 @@ def image(mode: str) -> dict[int, int]:
     registers.update(enumerate((0, 0, 0, 0x10, 0x11, 0x14, 0, 0), 0x40))
     registers[0x48] = 0       # Disable capture
     registers[0x49] = 0x07    # CRC seed 0, polynomial 0x07
+    registers[SPEED_REG] = speed_bits(system_mhz)
     return registers

@@ -1,10 +1,11 @@
-`timescale 1ns/1ps
+`timescale 1ns/1fs
 `default_nettype none
 
 // Package pins only. A released wire sees the external level (normally high).
 module chip_tb;
     reg clk;
-    reg [26:0] v;
+    reg [29:0] v;
+    realtime half_period;
     wire [7:0] uo, data, oe;
     wire target = v[13];
     reg ack;
@@ -25,6 +26,7 @@ module chip_tb;
     integer fd, tick, edges;
     reg prev_sda, prev_scl;
     initial begin
+        half_period = $test$plusargs("clock60") ? (500.0 / 60.0) : 50.0;
         clk = 0;
         tick = 0;
         ack = 0;
@@ -40,7 +42,7 @@ module chip_tb;
         if (!fd) $fatal(1, "Cannot open stimulus.txt");
         while (!$feof(fd)) begin
             if ($fscanf(fd, "%h\n", v) != 1) $fatal(1, "Invalid vector");
-            #50 clk = 1;
+            #(half_period) clk = 1;
             #1;
             if (^{oe,data,uo,pads} === 1'bx) $fatal(1, "Unknown pins at %0d", tick);
             $display("%h", {oe,data,uo,pads});
@@ -58,13 +60,13 @@ module chip_tb;
                 if (prev_scl && !scl) begin
                     ack <= (edges == 8 && !v[14]) || (edges == 17 && !v[15]);
                     // Count low ticks after the first address-bit falling edge.
-                    if (edges == 0) stretch <= v[26:16];
+                    if (edges == 0) stretch <= v[29:16];
                 end
             end
             prev_scl <= scl;
             prev_sda <= sda;
             tick = tick + 1;
-            #49 clk = 0;
+            #(half_period - 1.0) clk = 0;
         end
         $fclose(fd);
     end

@@ -210,7 +210,7 @@ class ReplayTests(unittest.TestCase):
         for stretch in (0, 1600):
             bus = Bench()
             bus.target = TARGET
-            log = bus.program(image("uart-i2c"))
+            log = bus.program(image("uart-i2c", system_mhz=bus.system_mhz))
             levels = burst()
             stream = bus.uart(levels)
             if stretch:

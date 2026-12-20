@@ -4,7 +4,7 @@
 // Drive and observe only the public ports. The same bench works after synthesis.
 module pair_tb;
     reg clk;
-    reg [32:0] vector;
+    reg [34:0] vector;
     wire [3:0] out_a, out_b;
     wire fault;
     // Named signals for the UART-to-SPI waveform viewer.
@@ -13,6 +13,7 @@ module pair_tb;
     wire sck = out_b[1];
     wire mosi = out_b[0];
     bridge_pair dut (
+        .slow(vector[34:33]),
         .clk(clk), .reset(vector[32]), .run(vector[31]), .load_we(vector[30]),
         .load_addr(vector[29:24]), .load_word(vector[23:8]), .pins(vector[7:0]),
         .out_a(out_a), .out_b(out_b), .fault(fault)

@@ -5,7 +5,7 @@ from cocotb.clock import Clock
 from cocotb.triggers import ClockCycles, FallingEdge
 
 from bridge.contract import check_spi, uart_stimulus
-from bridge.host import Cmd, frame, image
+from bridge.host import Cmd, SPEED_REG, frame, image
 
 
 CS_N = 4
@@ -36,7 +36,7 @@ async def uart_to_spi(dut):
     dut.rst_n.value = 0
     dut.ui_in.value = CS_N
     dut.uio_in.value = 0xFF
-    Clock(dut.clk, 100, unit="ns").start(start_high=False)
+    Clock(dut.clk, 16_666, unit="ps").start(start_high=False)
     await ClockCycles(dut.clk, 8, FallingEdge)
     assert int(dut.uio_oe.value) == 0
     dut.rst_n.value = 1
@@ -45,18 +45,18 @@ async def uart_to_spi(dut):
     registers = image("uart-spi")
     for address, value in registers.items():
         await command(dut, Cmd.WRITE, address, value)
-    # Read a word from each engine and one GPIO route before enabling outputs.
-    for address in (0, 0x20, 0x41):
+    # Both engines use the 10 MHz schedules on the 60 MHz system clock.
+    assert registers[SPEED_REG] == 3
+    for address in (0, 0x20, 0x41, SPEED_REG):
         assert await command(dut, Cmd.READ, address) == registers[address]
     assert int(dut.uio_oe.value) == 0
     await command(dut, Cmd.START)
 
-    # Drive RX at falling edges and inspect the outputs half a clock after
-    # each active edge. Leave the host deselected for the entire burst.
+    # One sample of the original UART/SPI contract spans six system clocks.
     samples = []
     for rx in uart_stimulus():
         dut.uio_in.value = 0xFE | rx
-        await FallingEdge(dut.clk)
+        await ClockCycles(dut.clk, 6, FallingEdge)
         assert int(dut.uo_out.value) == 0x02, "expected running with no errors"
         assert int(dut.uio_oe.value) == 0x0E, "only SPI outputs may drive"
         pins = int(dut.uio_out.value)

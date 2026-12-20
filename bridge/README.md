@@ -6,7 +6,7 @@ the pin routes and starts execution. The host can then stay idle.
 
 The [WireDuet top level](../src/tt_um_sh4d0w074_wireduet.v) exposes Tiny Tapeout
 ports. [The project configuration](../info.yaml) targets an 8×4 tile
-allocation at 10 MHz. The [physical build report](../docs/physical-design.md) documents the routed area, timing and clock fanout fix.
+allocation at 60 MHz. The [physical build report](../docs/physical-design.md) covers an earlier 10 MHz layout.
 
 ```text
 Host SPI ──► loader ──► program A, program B, GPIO routes, capture and CRC settings
@@ -25,6 +25,12 @@ There are two independent two-byte queues. The [instruction set](isa.md)
 controls frame timing, shift order, output enables and pin waits. The
 [host guide](host.md) documents the register map, loading sequence, GPIO
 routing, timeout flags, edge timestamps and CRC configuration.
+
+Both engines share one clock. In register `0x4D` a set bit enables
+the corresponding engine every sixth clock. With a 60 MHz input the
+loader defaults to 10 MHz on A and B. Use `--b-mhz 60` for 6 MHz SPI,
+or `--a-mhz 60` for the retimed UART receiver. Only the engine steps
+slow down. Pin synchronisation, host access and capture run at full rate.
 
 ## Run the demos
 
@@ -58,8 +64,10 @@ make -C bridge waves
   output streams. View `chip_tb.cs_n`, `sck`, `mosi` and `miso` for host
   traffic. View `uart_rx`, `pads[3:1]` and `oe` for the translated traffic.
   The `target` signal switches the testbench to the I²C target.
-  Zoom to **2,204.65–2,213.15 µs** for the first SPI transaction or
-  **6,178.25–6,229.85 µs** for the first I²C write. Both carry `0x96`.
+  Find the first falling edge of SPI chip select or the first I²C START
+  after `target` rises. Both transactions carry `0x96`. This reference
+  trace uses a 10 MHz system clock. The [rate tests](test_engine_rates.py)
+  exercise all four engine settings on a 60 MHz system clock.
 * **Engine-pair trace** (`bridge/build/uart_spi.vcd`) bypasses the serial loader
   and shows the original parallel-loading test. View `pair_tb.uart_rx`,
   `cs_n`, `sck` and `mosi`. Zoom to 87.25–95.75 µs for the first byte.
@@ -90,7 +98,8 @@ drives both levels on pins that the I²C preset uses with external pull-ups.
 
 ### SPI timing
 
-Each accepted UART byte generates one mode-0 transaction at 1 MHz, MSB first.
+At the default 10 MHz engine rate, each accepted UART byte generates one
+mode-0 transaction at 1 MHz, MSB first.
 The [original checker](contract.py) requires chip select within 32 ticks of
 the first tick at or after the ideal stop-bit centre. Chip select stays low
 for 85 ticks. SCK rises at offsets 5, 15, …, 75 and falls at 10, 20, …, 80.
@@ -159,6 +168,7 @@ make -C bridge gates ihp-gates
 make -C bridge compare chip-gates chip-gates-no-crc
 ```
 
+The following measurements predate the independent engine enables.
 Yosys 0.72 passed `check -assert`. All six pair tests passed on each of
 the generic and IHP pair netlists. The full-chip suite passed for both IHP
 netlists with 12 package tests and one grant model test, covering timeout
@@ -175,7 +185,8 @@ CRC does not establish a speed advantage. With [ABC buffering and sizing](ihp.co
 the nominal summed sink pin capacitances stayed within the library limits.
 
 [The timing comparison](timing.py) uses maximum delay entries from nominal
-Liberty tables on register paths, an ideal clock and a 100 ns target. It
+Liberty tables on register paths and an ideal clock. The historical target
+was 100 ns. The current Makefile uses 16.666 ns. This estimate
 omits wiring, clock skew, hold, I/O paths and process corners. Gate
 simulations use zero delays. Icarus warns about unsupported timing paths
 and an implicit wire in the IHP models. The [physical build](../docs/physical-design.md)

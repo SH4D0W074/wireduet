@@ -7,9 +7,22 @@
 
 [Architecture and results](bridge/README.md) · [Instruction set](bridge/isa.md) · [Host SPI guide](bridge/host.md) · [Pinout and wiring](docs/info.md)
 
+## Select the two engine rates
+
+WireDuet uses one 60 MHz clock. Each engine can advance on every clock or every sixth clock. The host, pin synchronisers and timestamp counter stay at the system rate. The loader selects both speeds before START and checks them by readback.
+
+| Host command | Engine A | Engine B | Transfer |
+| --- | ---: | ---: | --- |
+| `python3 -m bridge.host uart-i2c` | 10 MHz | 10 MHz | 115,200 baud to I²C with a 200 µs pin wait |
+| `python3 -m bridge.host uart-spi --b-mhz 60` | 10 MHz | 60 MHz | 115,200 baud to 6 MHz SPI |
+| `python3 -m bridge.host uart-i2c --a-mhz 60` | 60 MHz | 10 MHz | Retimed UART receiver and the same I²C timing |
+| `python3 -m bridge.host uart-spi --a-mhz 60 --b-mhz 60 --baud 1000000` | 60 MHz | 60 MHz | 1 Mbaud to 6 MHz SPI |
+
+These commands print frames for a host SPI adapter. For a board supplying 10 MHz, add `--system-mhz 10` and use 10 MHz engines. See the [host guide](bridge/host.md) for compatible firmware.
+
 ## One byte through two engines
 
-Send `0x96` at 115,200 baud. Engine A samples the UART data bits in the order `01101001`, checks the stop bit and queues the byte. Engine B reads it once and sends `10010110` on SPI, most significant bit first. In the first simulated transaction, chip select falls seven clocks after the UART stop-bit centre. The host is idle throughout.
+Send `0x96` at 115,200 baud. Engine A samples the UART data bits in the order `01101001`, checks the stop bit and queues the byte. Engine B reads it once and sends `10010110` on SPI, most significant bit first. In the original 10 MHz model below, chip select falls seven ticks after the UART stop-bit centre. The host is idle throughout.
 
 ![Simulated SPI transfer of 0x96. Chip select stays low for 85 ticks. Eight rising SCK edges sample MOSI as 10010110.](docs/uart-spi.svg)
 
@@ -28,6 +41,9 @@ flowchart LR
     Host[Host SPI] --> Loader[Loader and readback]
     Loader --> A[Engine A]
     Loader --> B[Engine B]
+    Loader --> Rates[Engine enables at register 0x4D]
+    Rates -.-> A
+    Rates -.-> B
     RX[UART RX] --> Sync[Input synchroniser]
     Sync --> A
     Sync --> B
@@ -74,22 +90,22 @@ make -C test
 
 ## Silicon and verification status
 
-WireDuet targets the [Jane Street protocol emulator competition](https://blog.janestreet.com/protocol-emulator-asic-competition/) using the [Tiny Tapeout IHP template](https://github.com/TinyTapeout/ttihp-verilog-template/tree/3b87b05b738e62103995470f655c4d218d6407fb). The design requests 8 × 4 tiles on IHP CMOS5L with a 100 ns clock period.
+WireDuet targets the [Jane Street protocol emulator competition](https://blog.janestreet.com/protocol-emulator-asic-competition/) using the [Tiny Tapeout IHP template](https://github.com/TinyTapeout/ttihp-verilog-template/tree/3b87b05b738e62103995470f655c4d218d6407fb). The design requests 8 × 4 tiles on IHP CMOS5L with a 16.666 ns clock period.
 
 | Check | Result |
 | --- | --- |
-| Model, assembler, host and RTL suite | 95 tests passed |
+| Model, assembler, host and RTL suite | 103 tests passed |
+| [Engine rates](bridge/test_engine_rates.py) | Four rate combinations, 1 and 6 MHz SPI, UART grant, and I²C timeout boundaries |
 | [FIFO formal verification](formal/README.md#fifo) | Unbounded safety proof passed, all 7 cover scenarios reached |
 | [GPIO formal verification](formal/README.md#gpio) | Unbounded safety proof passed, all 9 cover scenarios reached |
-| [Program memory formal verification](formal/README.md#program-memory) | Unbounded safety proof passed, all 11 cover scenarios reached |
-| [Instruction engine formal verification](formal/README.md#instruction-engine) | Unbounded safety proof passed for both idle settings, all 31 cover scenarios reached |
-| Generic and IHP engine-pair netlists | 6 tests passed on each |
-| Full IHP netlists with and without CRC | 12 pin tests passed on each, plus one grant model test |
-| [Tiny Tapeout cocotb test](test/README.md) | Passed on RTL and the CRC-enabled mapped netlist |
+| [Program memory and rate selection](formal/README.md#program-memory) | Unbounded safety proof passed, all 15 cover scenarios reached |
+| [Instruction engine formal verification](formal/README.md#instruction-engine) | Unbounded safety proof passed for both idle settings, all 35 cover scenarios reached |
+| Generic engine-pair netlist | 7 tests passed, including bidirectional backpressure at all rates |
+| [Tiny Tapeout cocotb test](test/README.md) | RTL smoke test at 60 MHz with both engines at 10 MHz |
 
 ### Previous physical build
 
-These results apply to the [clock-fixed build](docs/physical-design.md) before `PUSHNB`. The updated design still needs placement, routing and physical verification.
+These results apply to the [clock-fixed build](docs/physical-design.md) before `PUSHNB` and the engine enables. The updated design needs a new full GDS run and precheck before release.
 
 | Check | Result |
 | --- | --- |

@@ -2,7 +2,8 @@
 
 The [chip wrapper](../src/tt_um_sh4d0w074_wireduet.v) uses the Tiny Tapeout port names.
 The SPI host port stays available while the engines run on the eight UIO pins.
-All state uses the chip clock. The presets assume 10 MHz.
+The presets assume a 60 MHz board clock and start both engines at 10 MHz.
+The chip uses one physical clock. Each engine has its own clock enable.
 
 ## Package connections
 
@@ -50,6 +51,42 @@ word and the stopped status. It raises `OSError` on a mismatch before issuing
 START. It also checks status once after START. Subsequent traffic runs without
 host intervention. Both presets disable capture by default.
 
+### Selecting engine speeds
+
+Set the board clock separately. The loader's `--system-mhz` option describes
+the supplied clock. The loader selects a UART program for A and writes the
+engine enables for A and B. Python callers can pass `system_mhz`, `a_mhz`,
+`b_mhz` and `baud` to [image()](host.py).
+
+| Command after `python3 -m bridge.host` | A | B | UART RX | Output |
+| --- | ---: | ---: | ---: | --- |
+| `uart-spi` | 10 MHz | 10 MHz | 115,200 baud | 1 MHz SPI |
+| `uart-spi --b-mhz 60` | 10 MHz | 60 MHz | 115,200 baud | 6 MHz SPI |
+| `uart-i2c --a-mhz 60` | 60 MHz | 10 MHz | 115,200 baud | I²C with 200 µs per pin wait |
+| `uart-spi --a-mhz 60 --b-mhz 60 --baud 1000000` | 60 MHz | 60 MHz | 1 Mbaud | 6 MHz SPI |
+
+With a 10 MHz board clock use `--system-mhz 10`. Both engines then run
+on every system edge. Use the matching loader from an older revision
+for hardware that lacks register `0x4D`.
+
+At 60 MHz, A uses the [115,200 baud](programs/uart_rx_60mhz.asm) or
+[1 Mbaud](programs/uart_rx_60mhz_1m.asm) receiver. The 1 Mbaud option
+requires the SPI preset. The grant receiver requires A at 10 MHz.
+The I²C preset requires B at 10 MHz to preserve bus timing and the
+2,000-tick timeout. With a 60 MHz system clock, the loader adds two
+post-match ticks to the SCL waits for data, ACK and STOP. This compensates
+for earlier input synchronisation and keeps the data loop at about 385 kHz.
+At a 60 MHz engine rate a single `WAIT` can time out after at
+most 68.25 µs (4,095 ticks).
+
+An **engine tick** advances instructions, delays and pin wait timeouts.
+A **system tick** advances the host, input synchronisers and running capture
+counter. Both engines get their first tick on the first running edge.
+An engine set to divide by six then runs on every sixth edge. A FIFO
+transfer happens once on the issuing engine's tick, and the reader sees
+the new byte on its next tick. STOP and faults clear both engines even
+between divided ticks.
+
 ### UART flow control and loss
 
 Keep RX high until START completes and begin with a fresh 8N1 frame.
@@ -86,9 +123,11 @@ the original blocking instruction and requires the handshake above.
 ## Wire format
 
 Use SPI mode 0, MSB first. Hold CS low for exactly 32 rising SCK edges.
-Allow at least five chip clocks for each SCK half-period, CS setup, CS hold
-after the final falling edge and the deselected gap between frames. At 10 MHz
-this means at least 500 ns for each interval and at most 1 MHz host SCK.
+Allow at least five system ticks for each SCK half-period, CS setup, CS hold
+after the final falling edge and the deselected gap between frames. At 60 MHz
+this means at least 83⅓ ns per interval and at most 6 MHz host SCK.
+At 10 MHz the limits are 500 ns and 1 MHz. Engine speeds have no effect on
+host SPI timing.
 The [host interface](../src/bridge_spi.v) samples its inputs through two flops.
 
 | Byte | 0 | 1 | 2 | 3 |
@@ -131,7 +170,16 @@ bits must be zero. Unwritten program words read as zero and fault on fetch.
 | 49 | R/W | CRC seed in high byte and polynomial in low byte. Reset value `0x0007`. |
 | 4A | Read | Current CRC in low byte. Returns zero when CRC is absent. |
 | 4B | Read | First captured tick. Check capture valid before using it. |
-| 4C | Read | Current execution tick counter |
+| 4C | Read | Current system tick counter during execution |
+| 4D | R/W | Bit 0 divides A by six, bit 1 divides B by six. Bits 15–2 must be zero. |
+
+Register `0x4D` resets to zero, so both engines start at full speed unless
+configured. Read it at any time. Writes while running or with reserved bits
+set leave the value unchanged and set command error. STOP and ERASE preserve
+the setting. Custom images should explicitly include
+`registers[0x4D] = speed_bits(system_mhz, a_mhz, b_mhz)` from `bridge.host`.
+For 10 MHz A and 60 MHz B on a 60 MHz board, send `01 4D 00 01` while
+stopped and verify the reply to `02 4D 00 00` before START.
 
 | STATUS bit | Meaning |
 | --- | --- |
@@ -165,10 +213,11 @@ route to `0x1c` for open-drain SDA.
 ### Edge capture and CRC
 
 START resets the 16-bit counter and capture flags. The first instruction
-executes at tick zero. One tick is 100 ns at 10 MHz and the counter wraps
-every 6.5536 ms. The first three execution ticks prime the synchroniser and
-establish a baseline. Capture timestamps the same synchronised edge seen
-by the engines, two ticks after the raw sample in simulation. A later
+executes at tick zero. The counter uses system ticks and wraps every
+1.09227 ms at 60 MHz or 6.5536 ms at 10 MHz. The first three running
+system ticks prime the synchroniser and establish a baseline. Capture
+timestamps the synchronised edge two system ticks after the raw sample
+in simulation. A divided engine can miss a pulse between its ticks. A later
 matching edge sets overrun and preserves the first timestamp and level.
 CLEAR takes priority over an edge on the same tick. STOP and faults freeze
 the counter and captured result. Capture overrun concerns edges only.

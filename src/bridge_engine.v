@@ -1,12 +1,13 @@
 `default_nettype none
 
-// One instruction issues per clock. The caller supplies the word at pc and
+// One instruction may issue per enabled tick. The caller supplies the word at pc and
 // synchronised pins. FIFO strobes denote committed transfers on this edge.
 module bridge_engine #(
     parameter [2:0] IDLE_CONTROLS = 3'b000
 ) (
     input  wire        clk,
     input  wire        reset,
+    input  wire        tick,
     input  wire [15:0] instr,
     input  wire        instr_valid,
     input  wire [7:0]  pins,
@@ -64,11 +65,12 @@ module bridge_engine #(
     wire stalled = (op == OP_WAIT && !match_level) ||
                    ((op == OP_PULL || op == OP_WAITRX) && !rx_valid) ||
                    (op == OP_PUSH && !arg[0] && !tx_ready);
+    // A paused engine cannot fault, consume a FIFO word or repeat an offer.
     // Neither cause depends on reset. The pair uses these as synchronous clears.
-    assign timeout_now = !fault && delay == 0 && instr_valid && op == OP_WAIT &&
+    assign timeout_now = tick && !fault && delay == 0 && instr_valid && op == OP_WAIT &&
                          !match_level && wait_left == 12'd1;
-    assign fault_now = (delay == 0 && (!instr_valid || !legal)) || timeout_now;
-    wire issue = !reset && !fault && delay == 0 && !fault_now && !stalled;
+    assign fault_now = (tick && delay == 0 && (!instr_valid || !legal)) || timeout_now;
+    wire issue = tick && !reset && !fault && delay == 0 && !fault_now && !stalled;
     assign rx_pop  = issue && op == OP_PULL;
     // PUSHNB (arg 1) always retires. Only a successful offer reaches the FIFO/CRC.
     assign tx_push = issue && op == OP_PUSH && tx_ready;
@@ -88,7 +90,7 @@ module bridge_engine #(
             timeout_limit <= 0;
             wait_left <= 0;
             fault    <= 0;
-        end else if (!fault) begin
+        end else if (tick && !fault) begin
             if (delay != 0) begin
                 delay <= delay - 1'b1;
             end else if (fault_now) begin

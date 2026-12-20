@@ -59,14 +59,14 @@ chip-0 chip-1:
 	grep 'Chip area' build/$@.log
 
 compare: chip-0 chip-1
-	$(PYTHON) timing.py "$(LIB)" build/chip-0.json build/chip-1.json --period 100
+	$(PYTHON) timing.py "$(LIB)" build/chip-0.json build/chip-1.json --period 16.666
 
 chip-gates: chip-1
 chip-gates-no-crc: chip-0
 chip-gates chip-gates-no-crc: require-sim
 	cd .. && BRIDGE_CHIP=bridge/build/$(filter chip-%,$^).v BRIDGE_CELL_MODELS="$(MODELS)" \
 	    BRIDGE_EXPECT_CRC=$(subst chip-,,$(filter chip-%,$^)) \
-	    $(PYTHON) -m unittest bridge.test_chip_rtl bridge.test_uart_grant -v
+	    $(PYTHON) -m unittest bridge.test_chip_rtl bridge.test_uart_grant bridge.test_engine_rates -v
 
 chip-waves: require-sim
 	mkdir -p build
