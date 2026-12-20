@@ -3,6 +3,7 @@
 module engine_formal (
     input wire        clk,
     input wire        reset,
+    input wire        tick,
     input wire [15:0] instr,
     input wire        instr_valid,
     input wire [7:0]  pins,
@@ -55,10 +56,10 @@ module engine_formal (
     wire sample_bit = pins[instr[11:9]];
     wire match_pin = sample_bit == instr[8];
     wire invalid = !instr_valid || op == BAD || (op == LOOP && cur.iterations == 0);
-    wire decoding = !cur.fault && cur.delay == 0;
+    wire decoding = tick && !cur.fault && cur.delay == 0;
     wire miss = decoding && instr_valid && op == WAIT_PIN && !match_pin;
     wire expires = miss && cur.limit != 0 && cur.misses + 12'd1 == cur.limit;
-    wire trap = (cur.delay == 0 && invalid) || expires;
+    wire trap = (tick && cur.delay == 0 && invalid) || expires;
     wire blocked = (op == PUSH && !tx_ready) ||
                    ((op == PULL || op == WAITRX) && !rx_valid);
     wire issue = decoding && !reset && !invalid && !miss && !blocked;
@@ -68,7 +69,7 @@ module engine_formal (
         if (reset) begin
             next = '0;
             next.idle = 1;
-        end else if (!cur.fault) begin
+        end else if (tick && !cur.fault) begin
             if (cur.delay != 0) begin
                 next.delay = cur.delay - 1'b1;
             end else if (trap) begin
@@ -146,12 +147,24 @@ module engine_formal (
     for (genvar i = 0; i < 2; i = i + 1) begin : engine
         localparam logic [2:0] IDLE = i == 0 ? 3'b000 : 3'b010;
         bridge_engine #(.IDLE_CONTROLS(IDLE)) dut (
-            .clk(clk), .reset(reset), .instr(instr), .instr_valid(instr_valid),
+            .clk(clk), .reset(reset), .tick(tick), .instr(instr), .instr_valid(instr_valid),
             .pins(pins), .rx_valid(rx_valid), .rx_data(rx_data), .tx_ready(tx_ready),
             .rx_pop(), .tx_push(), .tx_drop(), .tx_data(), .pc(), .controls(), .data_out(),
             .drive_oe(), .fault(), .fault_now(), .timeout_now()
         );
+        // The peer may reset this engine on any system edge, even during
+        // a pause. Otherwise no state can change without an engine tick.
+        always @(posedge clk) begin
+            if (started && $past(!reset && !tick))
+                paused_state: assert ($stable({dut.pc, dut.link, dut.count, dut.delay,
+                                              dut.shift, dut.controls, dut.data_out,
+                                              dut.drive_oe, dut.timeout_limit,
+                                              dut.wait_left, dut.fault}));
+        end
         always_comb begin
+            if (!tick)
+                paused_outputs: assert (!(dut.rx_pop || dut.tx_push || dut.tx_drop ||
+                                          dut.fault_now || dut.timeout_now));
             push_strobe: assert (dut.tx_push ==
                                  (issue && (op == PUSH || (op == PUSHNB && tx_ready))));
             drop_strobe: assert (dut.tx_drop == (issue && op == PUSHNB && !tx_ready));
@@ -217,16 +230,27 @@ module engine_formal (
             end
             drive_max_delay: cover ($past(issue && op == DRIVE) && oe == 15 && delay == 15);
             delay_ignores_fetch: cover ($past(issue && op == SET) && delay == 255 &&
-                                        !instr_valid && !reset && !engine[0].dut.fault_now);
-            delay_ends: cover ($past(!reset && delay == 1 && instr_valid) &&
+                                        tick && !instr_valid && !reset && !engine[0].dut.fault_now);
+            delay_ends: cover ($past(tick && !reset && delay == 1 && instr_valid) &&
                                instr == $past(instr) && push);
 
             if ($past(issue && op == PUSHNB) && pc == $past(pc) + 5'd1) begin
                 pushnb_accept: cover ($past(push && !drop && tx_ready));
                 pushnb_reject: cover ($past(drop && !push && !tx_ready) && delay == 0);
                 pushnb_delayed_reject: cover ($past(drop && instr[7:0] == 255) &&
-                                              delay == 255 && !reset && !push && !drop);
+                                              delay == 255 && tick && !reset && !push && !drop);
             end
+
+            // Hold the same operation across a skipped edge and show it
+            // can transfer or fault as soon as the engine ticks again.
+            if ($past(!tick && !reset && instr_valid && delay == 0) &&
+                instr == $past(instr) && !reset) begin
+                paused_offer: cover (op == PUSHNB && $past(!tx_ready) && push);
+                paused_pull: cover ($past(rx_valid) && pop);
+                paused_expiry: cover ($past(!match_pin && remaining == 1) &&
+                                      engine[0].dut.timeout_now);
+            end
+            paused_clear: cover ($past(!tick && reset && oe != 0) && oe == 0 && pc == 0);
 
             if ($past(retry_fifo) && instr == $past(instr) && issue) begin
                 push_retry: cover (push && engine[0].dut.tx_data != 0);
@@ -252,7 +276,7 @@ module engine_formal (
                 inactive_loop: cover ($past(instr_valid && op == LOOP));
             end
             fault_release: cover ($past(!reset && trap && oe != 0) && fault && oe == 0);
-            fault_holds: cover ($past(fault && !reset && instr == 16'h6000 &&
+            fault_holds: cover ($past(fault && tick && !reset && instr == 16'h6000 &&
                                       instr_valid && tx_ready && !push) && fault);
             fault_recovery: cover ($past(fault && reset) && issue && pc == 0);
         end

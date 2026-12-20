@@ -12,7 +12,7 @@ module engine_tb;
     wire [7:0] tx_data;
 
     bridge_engine #(.IDLE_CONTROLS(3'b101)) dut (
-        .clk(clk), .reset(reset), .instr(instr), .instr_valid(instr_valid),
+        .clk(clk), .reset(reset), .tick(1'b1), .instr(instr), .instr_valid(instr_valid),
         .pins(pins), .rx_valid(rx_valid), .rx_data(rx_data), .tx_ready(tx_ready),
         .pc(pc), .controls(controls), .data_out(data_out), .fault(fault),
         .drive_oe(drive_oe), .fault_now(fault_now), .timeout_now(timeout_now),

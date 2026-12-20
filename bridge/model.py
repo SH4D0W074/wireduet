@@ -42,10 +42,10 @@ class Engine:
         error = WaitTimeout if timeout else RuntimeError
         raise error(f"{reason} at word {self.pc}")
 
-    def issue(self, pins: int, incoming: deque, outgoing: deque) -> Opcode | None:
+    def issue(self, pins: int, incoming: deque, outgoing: deque, *, tick=True) -> Opcode | None:
         """Update private state and report any FIFO transfer for this edge."""
         self.tx_drop = False
-        if self.fault:
+        if self.fault or not tick:
             return None
         if self.delay:
             self.delay -= 1
@@ -137,7 +137,10 @@ class Engine:
 class Pair:
     """Run both programs on one clock with two independent byte queues."""
 
-    def __init__(self, program_a, program_b, *, idle_controls=(0, 0)):
+    def __init__(self, program_a, program_b, *, idle_controls=(0, 0), slow=0):
+        if slow not in range(4):
+            raise ValueError("expected a two-bit engine speed mask")
+        self.slow = slow
         self.programs = (program_a, program_b)
         self.idle_controls = idle_controls
         self.reset()
@@ -147,6 +150,7 @@ class Pair:
         self._reset_execution()
 
     def _reset_execution(self):
+        self.phase = 0
         self.a = Engine(self.programs[0], self.idle_controls[0])
         self.b = Engine(self.programs[1], self.idle_controls[1])
         self.ab = deque()
@@ -160,11 +164,13 @@ class Pair:
         # Neither issue call changes a queue. Both see the same pre-edge state.
         error = None
         try:
-            a = self.a.issue(self.sync2, self.ba, self.ab)
+            a = self.a.issue(self.sync2, self.ba, self.ab,
+                             tick=self.phase == 0 or not (self.slow & 1))
         except RuntimeError as cause:
             error = cause
         try:
-            b = self.b.issue(self.sync2, self.ab, self.ba)
+            b = self.b.issue(self.sync2, self.ab, self.ba,
+                             tick=self.phase == 0 or not (self.slow & 2))
         except RuntimeError as cause:
             # A timeout in either engine is visible even if both fault together.
             if error is None or isinstance(cause, WaitTimeout):
@@ -175,6 +181,7 @@ class Pair:
             self.fault = True
             self.timeout = isinstance(error, WaitTimeout)
             raise error
+        self.phase = (self.phase + 1) % 6
         self.sync1, self.sync2 = pins, self.sync1
         self.tx_drops |= self.a.tx_drop | (self.b.tx_drop << 1)
 

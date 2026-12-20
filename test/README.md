@@ -1,8 +1,9 @@
 # WireDuet pin-level smoke test
 
 The same cocotb test drives the Tiny Tapeout pins in RTL and gate-level
-simulation. It uses the host SPI port to program both engines, reads back a
-word from each engine and a GPIO route, then sends four continuous UART bytes
+simulation. It uses a 16.666 ns system clock and the host SPI port to program
+both engines. It reads back the divide-by-six settings, a word from each
+engine and a GPIO route, then sends four continuous UART bytes
 with the host deselected. The [pin checker](../bridge/contract.py) verifies
 SPI timing and bit order. The test also checks the output enables before
 START, during the burst and after STOP.

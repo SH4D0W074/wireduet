@@ -29,6 +29,7 @@ module tt_um_sh4d0w074_wireduet #(
     reg [39:0] routes;
     reg [4:0] capture_cfg;
     reg [15:0] crc_cfg;
+    reg [1:0] slow;
     wire [15:0] read_word, ticks, stamp;
     wire [7:0] crc, synced, byte_data;
     wire [3:0] out_a, out_b, oe_a, oe_b;
@@ -69,6 +70,7 @@ module tt_um_sh4d0w074_wireduet #(
                 8'h4a: rdata = {8'd0, crc};
                 8'h4b: rdata = stamp;
                 8'h4c: rdata = ticks;
+                8'h4d: rdata = {14'd0, slow};
                 default: rdata = 0;
             endcase
         end
@@ -81,6 +83,7 @@ module tt_um_sh4d0w074_wireduet #(
             command_error <= 0;
             capture_cfg <= 0;
             crc_cfg <= 16'h0007;
+            slow <= 0;
         end else if (commit) begin
             if (start) run <= 1;
             else if (stop) run <= 0;
@@ -89,15 +92,16 @@ module tt_um_sh4d0w074_wireduet #(
                 if (is_route && wdata[15:5] == 0) routes[route_offset +: 5] <= wdata[4:0];
                 else if (addr == 8'h48 && wdata[15:5] == 0) capture_cfg <= wdata[4:0];
                 else if (addr == 8'h49) crc_cfg <= wdata;
+                else if (addr == 8'h4d && wdata[15:2] == 0) slow <= wdata[1:0];
                 else if (!is_word) command_error <= 1;
             end else if (cmd == READ) begin
-                if ((is_word && run) || addr > 8'h4c || wdata != 0) command_error <= 1;
+                if ((is_word && run) || addr > 8'h4d || wdata != 0) command_error <= 1;
             end else if (!erase && !(control && cmd == STATUS)) command_error <= 1;
         end
     end
 
     bridge_pair pair (
-        .clk(clk), .reset(reset || erase), .run(run && !stop),
+        .clk(clk), .reset(reset || erase), .run(run && !stop), .slow(slow),
         .load_we(write && is_word), .load_addr(addr[5:0]), .load_word(wdata),
         .pins(uio_in), .out_a(out_a), .out_b(out_b), .fault(fault),
         .oe_a(oe_a), .oe_b(oe_b), .read_word(read_word), .synced(synced),

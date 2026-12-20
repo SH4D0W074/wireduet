@@ -44,7 +44,9 @@ if the chip omits CRC. These simulations do not measure pad or silicon timing.
 
 The [image builder](__init__.py) returns register values for the existing
 [host loader](../../host.md). Select one image per run. Loading erases the
-old programs and checks readback before starting both engines.
+old programs and checks readback before starting both engines. Both
+engines use 10 MHz. The loader assumes a 60 MHz system clock, or accepts
+`system_mhz=10` to reproduce the original tests below.
 
 ```python
 from bridge.host import load
@@ -63,8 +65,8 @@ finishes. The host SPI port then stays deselected throughout the exchanges.
 1. Assert CS low and send eight bits MSB first at 500 kHz, SPI mode 0.
 2. Keep CS low and SCK low until READY rises. READY is a custom extension.
 3. Clock out eight response bits, sampling MISO on rising edges. Allow
-   ten chip ticks after the last falling edge before raising CS, then
-   leave CS high for at least ten ticks as in the test.
+   ten 10 MHz engine ticks after the last falling edge before raising CS,
+   then leave CS high for at least ten engine ticks as in the test.
 
 The [controller](../../tests/peripheral/bench.py) uses a fixed clock schedule
 and checks READY against it. This exposes timing differences even when both

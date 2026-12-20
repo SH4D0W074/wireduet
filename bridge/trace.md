@@ -1,7 +1,8 @@
 # WireDuet transaction trace experiment
 
 This software prototype observes the existing [cycle model](model.py) running
-the stock UART receiver and I²C writer. The binary format is a proposal.
+the UART receiver and I²C writer with a 10 MHz system clock and no
+division. These traces retain the original timebase. The binary format is a proposal.
 Hardware recording, storage depth and host register addresses remain open.
 
 ## Record and replay

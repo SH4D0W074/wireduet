@@ -28,6 +28,12 @@ Run `python3 -m bridge.demo` to see the tick counts and `python3 -m bridge.wavef
 
 Several tests reuse the assembler or firmware. Independent literal encodings and the pin checker's externally defined timings reduce the chance of accepting a mistake shared by the model and RTL. The [checker tests](../bridge/test_contract.py) deliberately corrupt traces to check that failures are detected.
 
+## Independent engine speeds
+
+The [60 MHz pin tests](../bridge/test_engine_rates.py) decode every SPI clock and data level with both engines fast, both divided and either mixed setting. They also check the 1 Mbaud receiver, grant behaviour and CRC. A 100 µs stretch must pass on the divided I²C controller and fault when the test forces full rate. The last two cases check the extra SCL hold boundary at 11,998 and 11,999 system clocks.
+
+The [formal suite](../formal/README.md) covers 66 scenarios across four blocks. It checks the rate register, divider phase and pause behaviour. The memory harness abstracts the engine outputs, so the [pair tests](../bridge/test_pair_rtl.py) separately exercise both FIFO directions and a peer fault during a pause.
+
 ## Reproduce the evidence
 
 Run `make -C bridge test` with Icarus Verilog installed. Run `make -C formal` with [OSS CAD Suite](../formal/README.md) to reproduce the proofs and witness traces. See the [synthesis instructions](../bridge/README.md#verification-and-synthesis) for the pinned library, both CRC builds and timing estimates. The [cocotb guide](../test/README.md) covers local gate simulation.

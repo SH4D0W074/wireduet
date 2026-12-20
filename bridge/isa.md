@@ -1,7 +1,7 @@
 # Two programs, one instruction set
 
 Each engine has a private 32 × 16-bit program store and issues at most one
-instruction per clock. The engines exchange bytes through two FIFOs, one
+instruction per enabled tick. The engines exchange bytes through two FIFOs, one
 per direction. See [the examples](README.md) for pin timing and the
 [host interface](host.md) for loading, routing and diagnostics.
 
@@ -113,14 +113,21 @@ With the I²C routes this releases both bus lines and deasserts NACK.
 
 ## Clock and queue rules
 
-* At tick `t` each engine sees the external input from `t − 2` and the queue
-  state before the edge. The output trace records values just after the edge.
+* Both engines tick on the first running edge. Each set bit of register
+  `0x4D` makes the corresponding engine tick every sixth system edge after
+  that. A clear bit selects every edge. STOP resets the shared phase.
+* An enabled engine sees the external input from two **system clocks**
+  earlier and the queue state before the edge. The synchronisers, host and
+  timestamp counter use the full clock. Short pulses can fall between engine ticks.
+* Between engine ticks, instructions, output values, enables, delays and
+  wait budgets hold. Transfer and drop strobes stay low. A reset, STOP or
+  peer fault still clears execution on that system edge.
 * An instruction with delay `d` commits its effects at issue and the next
   instruction can issue at `t + 1 + d`. Both outcomes of any branch cost
   one tick. A stalled instruction retries every tick, with no effects or delay
   until it succeeds. There is no branch penalty in this model.
 * Each direction has an independent two-byte FIFO. A push to an empty queue
-  becomes readable next tick. A full queue stalls PUSH and rejects PUSHNB
+  becomes readable on the reader's next tick. A full queue stalls PUSH and rejects PUSHNB
   even if a pull frees space that tick. A queue with one byte can accept
   both transfers together. The rejected PUSHNB raises `tx_drop` for that
   edge without a FIFO write or CRC update. [STATUS bits 10 and 11](host.md)
@@ -146,7 +153,9 @@ tick 0. The start check issues at 43. `COUNT 8 [85]` at 44 puts the first
 sample at 130. Each `IN [85]` plus `LOOP` costs 87 ticks, so sample eight
 is at 739 and the stop check is at 826. `PUSHNB` issues at 827. With an idle
 consumer, `PULL` issues at 828, `COUNT` at 829 and the first `OUT` at 830.
-Add two input synchroniser ticks to relate this to the raw start.
+Allow two system clocks for input synchronisation and up to five more
+before the next divided engine tick. The instruction offsets above assume
+both engines advance together.
 The ordinary receiver is back at WAIT by tick 829 even when full, before
 the next nominal start at 868 or 869. For a continuous full interval of
 `T` clock ticks this bounds lost valid frames by `ceil(T / 868)` at the
@@ -166,9 +175,13 @@ releases CS_n on tick 85. There is no FIFO access inside a transaction.
 
 **I²C.** In the data loop, `SET 0 [2]` takes three ticks and `OUT MSB 0 [12]`
 takes thirteen. SCL stays low for sixteen ticks. `SET 1` releases SCL.
-With ideal pull-ups the high level is visible to `WAIT 2 1` three ticks
-after release. Its five extra ticks and the loop instruction put the
-next falling edge ten ticks after release. Stretching extends the period.
+With ideal pull-ups and a 10 MHz system clock, `WAIT 2 1` sees high three
+ticks after release. With a 60 MHz clock and B divided by six, it sees
+high on the next engine tick. The [loader](host.py) increases the data and
+ACK delays from five to seven ticks and the STOP delay from eight to ten.
+The data loop retains ten high ticks and sixteen low ticks. Stretching
+extends the period. The first wait sample and the 2,000-sample budget
+stay unchanged.
 ACK, START and STOP have separate schedules.
 
 Simulation checks these schedules. The [earlier routed design](../docs/physical-design.md)

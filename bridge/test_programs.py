@@ -7,15 +7,15 @@ from bridge.contract import BAUD, CLOCK_HZ, check_spi, stop_centre, uart_stimulu
 from bridge.demo import Bridge
 
 
-def uart_frames(payload, stop=1, *, phase=0):
+def uart_frames(payload, stop=1, *, phase=0, clock_hz=CLOCK_HZ, baud=BAUD):
     """Drive continuous 8N1, carrying the fractional bit phase across frames."""
     for byte in payload:
         data = [(byte >> i) & 1 for i in range(8)]
         for level in [0, *data, stop]:
-            while phase < CLOCK_HZ:
+            while phase < clock_hz:
                 yield level
-                phase += BAUD
-            phase -= CLOCK_HZ
+                phase += baud
+            phase -= clock_hz
 
 
 class BridgePrograms(unittest.TestCase):

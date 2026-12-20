@@ -8,8 +8,8 @@ From the repository root, run `make -C formal` for all four blocks.
 | --- | --- |
 | `make -C formal fifo` | FIFO proof and seven cover scenarios |
 | `make -C formal gpio` | GPIO proof and nine cover scenarios |
-| `make -C formal store` | Program memory proof and eleven cover scenarios |
-| `make -C formal engine` | Instruction engine proof and 31 cover scenarios |
+| `make -C formal store` | Program memory and engine speed proof with 15 cover scenarios |
+| `make -C formal engine` | Instruction engine proof and 35 cover scenarios |
 | `make -C formal prove` | Unbounded safety for all four blocks by induction |
 | `make -C formal cover` | Witness traces for all four blocks |
 
@@ -108,10 +108,24 @@ A second instance tests the parallel write guard with the host filter
 bypassed. The proof ends at the instruction and valid signals. SPI framing
 and execution of the fetched instruction are outside its scope.
 
-The eleven covers include distinct words at the same offset, independent
+Eleven memory covers include distinct words at the same offset, independent
 PCs, a written zero beside an invalid word, a running read, an overwrite,
 a rejected write followed by STOP and readback, a faulted write attempt,
 a rejected ERASE and all three ways to invalidate the stores.
+
+### Engine speeds
+
+The same harness tracks the two speed bits at `0x4d` from host commands.
+Only a stopped write with all reserved bits zero can change them. Invalid
+writes set the command error flag. Reads return the setting even during a
+run. Reset or deselection clears it, while STOP and ERASE preserve it.
+
+An independent countdown checks the enable at each engine port. Both
+engines tick on the first running edge. Each selected engine then skips
+five system edges between ticks. A stop, reset or execution fault clears
+both engines even during a pause and rearms the shared phase.
+Four additional covers show each mixed speed, two slow
+engines resuming together, and readback after a rejected live write.
 
 ## Instruction engine
 
@@ -119,7 +133,8 @@ The [engine harness](engine/engine_formal.sv) checks the
 [RTL](../src/bridge_engine.v) for both idle control values used by the
 pair. It assumes reset on the first clock edge. Every subsequent reset,
 instruction word, validity bit, synchronised pin value and FIFO input
-is unrestricted.
+is unrestricted. The tick input can change on any system edge, including
+during reset.
 
 The reference model decodes the [instruction encodings](../bridge/isa.md#binary-format)
 independently, including the reserved bits and the separate JMP, CALL
@@ -132,6 +147,7 @@ edge, then compares the resulting state on the next cycle.
 | Data and pins | Input and output bit order, byte loads, controls, output enables and DRIVE updates |
 | FIFO | Blocked operations hold state. PUSH and PULL transfer once on acceptance. WAITRX leaves the byte queued. |
 | PUSHNB | A ready FIFO receives one write. A full FIFO causes one drop pulse. Both outcomes advance the PC, preserve the byte and apply the programmed delay. |
+| Paused engine | A skipped edge suppresses transfers, drops and new faults. State and pin outputs hold unless reset takes priority. |
 | Timing | Delay ticks suppress issue and fetch faults. Only missed pin samples spend a wait budget. |
 | Faults | Unloaded words, bad encodings, inactive LOOP and expired waits park outputs. Reset clears the latched fault. |
 
@@ -142,8 +158,10 @@ Missing on that sample raises the timeout, even when reset clears the
 engine on the same edge.
 
 The cover task searches up to 12 steps for short examples, including both
-outcomes of a two-sample wait and the first decrement from 4095. The
-inductive proof applies to all delay and timeout lengths. The traces drive
+outcomes of a two-sample wait and the first decrement from 4095. It also
+shows a paused offer, pull and expiring wait resuming, and a reset releasing
+driven pins on a skipped edge. The inductive proof applies to all delay
+and timeout lengths. The traces drive
 the instruction port directly. They do not establish that a particular
 program reaches each state or that a stalled peripheral eventually responds.
 The [pair](../src/bridge_pair.v) handles fault propagation between engines

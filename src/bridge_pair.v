@@ -9,6 +9,7 @@ module bridge_pair #(
     input  wire        clk,
     input  wire        reset,
     input  wire        run,
+    input  wire [1:0]  slow,     // {B, A}, set for one tick per six clocks
     input  wire        load_we,
     input  wire [5:0]  load_addr,  // {engine_select, word_address}
     input  wire [15:0] load_word,
@@ -33,6 +34,16 @@ module bridge_pair #(
     wire stop = reset || !run;
     wire clear_exec = stop || fault || fault_now_a || fault_now_b;
     wire write = load_we && !run;
+
+    // One physical clock. Both engines start on the first running edge.
+    // Keep synchronizers and both queues live between instruction ticks.
+    reg [2:0] phase;
+    always @(posedge clk) begin
+        if (clear_exec || phase == 3'd5) phase <= 0;
+        else phase <= phase + 1'b1;
+    end
+    wire tick_a = !slow[0] || phase == 0;
+    wire tick_b = !slow[1] || phase == 0;
 
     // Clear both engines on the offending edge. Pins are driven directly by
     // registers, with no combinational fault mux on protocol clock outputs.
@@ -79,7 +90,7 @@ module bridge_pair #(
     assign byte_valid = push_ab;
     assign byte_data = tx_a;
     bridge_engine #(.IDLE_CONTROLS(IDLE_A)) engine_a (
-        .clk(clk), .reset(clear_exec), .pins(sync2),
+        .clk(clk), .reset(clear_exec), .tick(tick_a), .pins(sync2),
         .instr(instr_a), .instr_valid(valid_a), .pc(pc_a),
         .rx_valid(valid_ba), .rx_data(rx_a), .rx_pop(pop_ba),
         .tx_ready(ready_ab), .tx_push(push_ab), .tx_drop(tx_drop[0]), .tx_data(tx_a),
@@ -87,7 +98,7 @@ module bridge_pair #(
         .fault(), .fault_now(fault_now_a), .timeout_now(timeout_a)
     );
     bridge_engine #(.IDLE_CONTROLS(IDLE_B)) engine_b (
-        .clk(clk), .reset(clear_exec), .pins(sync2),
+        .clk(clk), .reset(clear_exec), .tick(tick_b), .pins(sync2),
         .instr(instr_b), .instr_valid(valid_b), .pc(pc_b),
         .rx_valid(valid_ab), .rx_data(rx_b), .rx_pop(pop_ab),
         .tx_ready(ready_ba), .tx_push(push_ba), .tx_drop(tx_drop[1]), .tx_data(tx_b),

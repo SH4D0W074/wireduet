@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parent
 HAS_ICARUS = bool(shutil.which("iverilog") and shutil.which("vvp"))
 
 
-def simulate(top: str, sources: list[str], stimulus: str, *, waves=None) -> list[str]:
+def simulate(top: str, sources: list[str], stimulus: str, *, waves=None, plusargs=()) -> list[str]:
     if not HAS_ICARUS:
         raise RuntimeError("RTL tests require iverilog and vvp on PATH")
     with tempfile.TemporaryDirectory(prefix="bridge-") as work:
@@ -20,7 +20,7 @@ def simulate(top: str, sources: list[str], stimulus: str, *, waves=None) -> list
              "-o", "sim.vvp", *(str(ROOT / src) for src in sources)],
             cwd=work, check=True, timeout=60,
         )
-        cmd = ["vvp", "sim.vvp"]
+        cmd = ["vvp", "sim.vvp", *plusargs]
         if waves:
             cmd.append("+waves")
         result = subprocess.run(cmd, cwd=work, stdout=subprocess.PIPE, text=True, timeout=180)
