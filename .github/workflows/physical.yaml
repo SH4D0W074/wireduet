@@ -1,0 +1,74 @@
+name: Fast physical check
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'src/**'
+      - info.yaml
+      - tools/check_physical.py
+      - .github/workflows/physical.yaml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: physical-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  route:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    env:
+      PDK: ihp-sg13cmos5l
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          repository: TinyTapeout/tt-support-tools
+          ref: a329b99ef7e38e8c7953c06e2a02fb94bf67dbdd
+          path: tt
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: tt/requirements.txt
+      - name: Generate the Tiny Tapeout floorplan and source list
+        run: |
+          python -m pip install -r tt/requirements.txt
+          ./tt/tt_tool.py --create-user-config --pdk "$PDK"
+          python -m pip install librelane==3.1.0rc1
+          test -s src/config_merged.json
+      # Use the same Classic flow as the GDS build through extracted timing.
+      - name: Place, route, extract and run post-route timing
+        run: |
+          mkdir -p runs/wokwi
+          python -m librelane --docker-no-tty --dockerized --pdk "$PDK" \
+            --run-tag wokwi --force-run-dir runs/wokwi --hide-progress-bar \
+            --to OpenROAD.STAPostPNR src/config_merged.json
+      - name: Check timing, electrical limits, routing and antennas
+        shell: bash
+        run: python tools/check_physical.py runs/wokwi | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Save diagnostic files, including failed checks
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: physical-${{ github.sha }}
+          retention-days: 14
+          path: |
+            src/config_merged.json
+            runs/wokwi/resolved.json
+            runs/wokwi/final/metrics.*
+            runs/wokwi/final/nl/*.v
+            runs/wokwi/final/def/*.def
+            runs/wokwi/*-openroad-stapostpnr/state_out.json
+            runs/wokwi/*-openroad-stapostpnr/summary.rpt
+            runs/wokwi/*-openroad-stapostpnr/*/checks.rpt
+            runs/wokwi/*-openroad-stapostpnr/*/violator_list.rpt
+            runs/wokwi/*/*.log
+            runs/wokwi/*/*/*.log
+            runs/wokwi/*/runtime.txt
