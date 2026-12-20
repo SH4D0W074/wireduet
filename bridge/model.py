@@ -42,7 +42,8 @@ class Engine:
         error = WaitTimeout if timeout else RuntimeError
         raise error(f"{reason} at word {self.pc}")
 
-    def issue(self, pins: int, incoming: deque, outgoing: deque, *, tick=True) -> Opcode | None:
+    def issue(self, pins: int, incoming: deque, outgoing: deque, *,
+              tick=True, tx_blocked=False) -> Opcode | None:
         """Update private state and report any FIFO transfer for this edge."""
         self.tx_drop = False
         if self.fault or not tick:
@@ -95,7 +96,7 @@ class Engine:
             if self.count:
                 next_pc = low
         elif op == Opcode.PUSH:
-            if len(outgoing) == FIFO_DEPTH:
+            if tx_blocked or len(outgoing) == FIFO_DEPTH:
                 if not arg:
                     return None
                 self.tx_drop = True
@@ -137,10 +138,11 @@ class Engine:
 class Pair:
     """Run both programs on one clock with two independent byte queues."""
 
-    def __init__(self, program_a, program_b, *, idle_controls=(0, 0), slow=0):
+    def __init__(self, program_a, program_b, *, idle_controls=(0, 0), slow=0, spi_guard=False):
         if slow not in range(4):
             raise ValueError("expected a two-bit engine speed mask")
         self.slow = slow
+        self.spi_guard = spi_guard
         self.programs = (program_a, program_b)
         self.idle_controls = idle_controls
         self.reset()
@@ -151,6 +153,8 @@ class Pair:
 
     def _reset_execution(self):
         self.phase = 0
+        self.prev_cs_n = 1
+        self.pending = self.draining = False
         self.a = Engine(self.programs[0], self.idle_controls[0])
         self.b = Engine(self.programs[1], self.idle_controls[1])
         self.ab = deque()
@@ -161,11 +165,18 @@ class Pair:
     def step(self, pins: int):
         if self.fault:
             return
+        cs_n = self.sync2 & 1
+        frame_end = self.spi_guard and cs_n and not self.prev_cs_n
+        self.prev_cs_n = cs_n
+        if frame_end:
+            self.a = Engine(self.programs[0], self.idle_controls[0])
+            self.draining = self.pending
         # Neither issue call changes a queue. Both see the same pre-edge state.
         error = None
         try:
             a = self.a.issue(self.sync2, self.ba, self.ab,
-                             tick=self.phase == 0 or not (self.slow & 1))
+                             tick=not frame_end and (self.phase == 0 or not (self.slow & 1)),
+                             tx_blocked=self.pending)
         except RuntimeError as cause:
             error = cause
         try:
@@ -191,5 +202,10 @@ class Pair:
             self.ab.popleft()
         if a == Opcode.PUSH:
             self.ab.append(self.a.shift)
+            self.pending = self.spi_guard
+        if frame_end or self.draining:
+            self.ba.clear()
         if b == Opcode.PUSH:
-            self.ba.append(self.b.shift)
+            if not (frame_end or self.draining):
+                self.ba.append(self.b.shift)
+            self.pending = self.draining = False

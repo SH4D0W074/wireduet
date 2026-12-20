@@ -1,5 +1,5 @@
 SBY ?= sby
-BLOCKS := fifo gpio store engine
+BLOCKS := fifo gpio store engine pair
 
 .PHONY: all $(BLOCKS) prove cover
 

@@ -3,7 +3,7 @@
 from pathlib import Path
 
 from bridge.assembler import DEPTH, assemble
-from bridge.host import SPEED_REG, speed_bits
+from bridge.host import SPEED_REG, SPI_GUARD_REG, speed_bits
 
 
 def image(mode: str, *, system_mhz=60) -> dict[int, int]:
@@ -20,4 +20,5 @@ def image(mode: str, *, system_mhz=60) -> dict[int, int]:
     registers[0x48] = 0       # Disable capture
     registers[0x49] = 0x07    # CRC seed 0, polynomial 0x07
     registers[SPEED_REG] = speed_bits(system_mhz)
+    registers[SPI_GUARD_REG] = 1  # UIO0 CS_n, UIO3 MISO, UIO4 READY
     return registers

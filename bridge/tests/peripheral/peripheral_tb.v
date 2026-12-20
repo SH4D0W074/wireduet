@@ -1,4 +1,4 @@
-`timescale 1ns/1ps
+`timescale 1ns/1fs
 `default_nettype none
 
 // An independent 115200 baud 8N1 peer. No access to SPI, expected data or clk.
@@ -43,6 +43,7 @@ endmodule
 
 module peripheral_tb;
     reg clk;
+    realtime half_period;
     reg [12:0] v;
     integer fd, tick, extra_ticks;
     wire [7:0] uo, data, oe, pads;
@@ -64,6 +65,7 @@ module peripheral_tb;
     exchange_peer peer (.tx(uart_tx), .rx(rx), .extra_ticks(extra_ticks));
 
     initial begin
+        half_period = $test$plusargs("clock60") ? (500.0 / 60.0) : 50.0;
         clk = 0;
         tick = 0;
         if ($test$plusargs("waves")) begin
@@ -75,12 +77,18 @@ module peripheral_tb;
         if ($fscanf(fd, "%d\n", extra_ticks) != 1) $fatal(1, "Missing peer delay");
         while (!$feof(fd)) begin
             if ($fscanf(fd, "%h\n", v) != 1) $fatal(1, "Invalid vector");
-            #50 clk = 1;
+            // Probe after the controller changes CS but before the next
+            // active system edge. This checks combinational release in
+            // zero-delay simulation, not physical pad propagation time.
+            #1;
+            if (cs_n && uo[1] && (miso_oe !== 1'b0 || ready !== 1'b0))
+                $fatal(1, "Deselected peripheral still driving at %0d", tick);
+            #(half_period - 1.0) clk = 1;
             #1;
             if (^{oe,data,uo,pads} === 1'bx) $fatal(1, "Unknown pins at %0d", tick);
             $display("%h", {oe,data,uo,pads});
             tick = tick + 1;
-            #49 clk = 0;
+            #(half_period - 1.0) clk = 0;
         end
         $fclose(fd);
         $finish(0);

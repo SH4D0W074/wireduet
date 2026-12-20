@@ -10,6 +10,9 @@ While stopped, write register 0x4D with bit 0 set to divide A by six and
 bit 1 set to divide B by six. The presets set both bits by default.
 The host and capture counter continue at 60 MHz.
 
+Register 0x4E enables abort recovery for the separate SPI+READY target
+on the bidirectional pins. Leave it at zero for both UART input examples.
+
 In both examples, engine A receives UART bytes while engine B sends the
 previous byte over SPI or I2C. The host can read a CRC-8 of bytes queued
 by A and capture the time of a selected pin edge. By default the receiver drops

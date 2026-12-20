@@ -17,7 +17,7 @@ data:
     IN 6 LSB [85]
     LOOP data
     BR 6 0 bad          # Require a high stop bit
-    PUSH
+    PUSH [60]           # Let the peer finish its stop bit before another TX
     JMP idle
 bad:
     WAIT 6 1

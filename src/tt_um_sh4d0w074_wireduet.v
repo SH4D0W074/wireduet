@@ -30,6 +30,7 @@ module tt_um_sh4d0w074_wireduet #(
     reg [4:0] capture_cfg;
     reg [15:0] crc_cfg;
     reg [1:0] slow;
+    reg spi_guard;
     wire [15:0] read_word, ticks, stamp;
     wire [7:0] crc, synced, byte_data;
     wire [3:0] out_a, out_b, oe_a, oe_b;
@@ -71,6 +72,7 @@ module tt_um_sh4d0w074_wireduet #(
                 8'h4b: rdata = stamp;
                 8'h4c: rdata = ticks;
                 8'h4d: rdata = {14'd0, slow};
+                8'h4e: rdata = {15'd0, spi_guard};
                 default: rdata = 0;
             endcase
         end
@@ -84,6 +86,7 @@ module tt_um_sh4d0w074_wireduet #(
             capture_cfg <= 0;
             crc_cfg <= 16'h0007;
             slow <= 0;
+            spi_guard <= 0;
         end else if (commit) begin
             if (start) run <= 1;
             else if (stop) run <= 0;
@@ -93,25 +96,34 @@ module tt_um_sh4d0w074_wireduet #(
                 else if (addr == 8'h48 && wdata[15:5] == 0) capture_cfg <= wdata[4:0];
                 else if (addr == 8'h49) crc_cfg <= wdata;
                 else if (addr == 8'h4d && wdata[15:2] == 0) slow <= wdata[1:0];
+                else if (addr == 8'h4e && wdata[15:1] == 0) spi_guard <= wdata[0];
                 else if (!is_word) command_error <= 1;
             end else if (cmd == READ) begin
-                if ((is_word && run) || addr > 8'h4d || wdata != 0) command_error <= 1;
+                if ((is_word && run) || addr > 8'h4e || wdata != 0) command_error <= 1;
             end else if (!erase && !(control && cmd == STATUS)) command_error <= 1;
         end
     end
 
     bridge_pair pair (
-        .clk(clk), .reset(reset || erase), .run(run && !stop), .slow(slow),
+        .clk(clk), .reset(reset || erase), .run(run && !stop), .slow(slow), .spi_guard(spi_guard),
         .load_we(write && is_word), .load_addr(addr[5:0]), .load_word(wdata),
         .pins(uio_in), .out_a(out_a), .out_b(out_b), .fault(fault),
         .oe_a(oe_a), .oe_b(oe_b), .read_word(read_word), .synced(synced),
         .timeout(timeout), .byte_valid(byte_valid), .byte_data(byte_data),
         .tx_drop(tx_drop)
     );
+    wire [7:0] pin_out, pin_oe;
     bridge_gpio pins (
         .active(!reset && running), .routes(routes), .values({out_b, out_a}),
-        .enables({oe_b, oe_a}), .pin_out(uio_out), .pin_oe(uio_oe)
+        .enables({oe_b, oe_a}), .pin_out(pin_out), .pin_oe(pin_oe)
     );
+    // Raw CS only inhibits the pad drivers. The synchronizer in the pair
+    // handles all state changes. READY stays driven low while A restarts.
+    wire deselected = spi_guard && uio_in[0];
+    wire ready_oe = spi_guard && !reset && running && routes[24:20] == 5'h11;
+    assign uio_oe = {pin_oe[7:5], pin_oe[4] || ready_oe,
+                     pin_oe[3] && !deselected, pin_oe[2:0]};
+    assign uio_out = {pin_out[7:5], pin_out[4] && !deselected, pin_out[3:0]};
     bridge_capture capture (
         .clk(clk), .restart(reset || start), .active(running && !stop), .clear(clear),
         .config_bits(capture_cfg), .synced(synced), .ticks(ticks), .stamp(stamp),
