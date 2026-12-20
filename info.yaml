@@ -4,7 +4,7 @@ project:
   discord: ""
   description: "A programmable two-engine protocol emulator with independent pin timing and byte queues"
   language: "Verilog"
-  clock_hz: 10000000
+  clock_hz: 60000000
   tiles: "8x4"
   top_module: "tt_um_sh4d0w074_wireduet"
   source_files:
