@@ -34,6 +34,10 @@
   "//": "Insert intermediate clock buffers at 200 um spacing to limit root fanout.",
   "CTS_DISTANCE_BETWEEN_BUFFERS": 200,
 
+  "//": "Split long signal branches after global routing, before antenna diodes add loads.",
+  "RUN_POST_GRT_DESIGN_REPAIR": true,
+  "GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH": 200,
+
   "//": "Configuration docs: https://librelane.readthedocs.io/en/latest/reference/configuration.html",
 
   "//": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!",

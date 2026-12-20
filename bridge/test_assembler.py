@@ -29,6 +29,10 @@ class AssemblerTests(unittest.TestCase):
         program = "WAIT 0 0 [0]\nCOUNT 1\nIN 7 MSB\nOUT LSB 7\nSET 0"
         self.assertEqual(assemble(program), (0x1000, 0x3000, 0x4E00, 0x8F00, 0x9000))
 
+    def test_nonblocking_push(self):
+        self.assertEqual(assemble("PUSH\nPUSHNB\npushnb [255]"),
+                         (0x6000, 0x6100, 0x61FF))
+
     def test_drive_timeout_ldi_waitrx(self):
         program = """
             DRIVE 0b1001 0b0101 [15]
@@ -60,7 +64,7 @@ class AssemblerTests(unittest.TestCase):
         for instruction in (
             "WAIT 8 0", "BR 0 2 top", "IN 0 FIRST", "IN -1 MSB",
             "COUNT 0", "COUNT 17", "OUT MSB 8", "OUT 0 1", "SET 0b12",
-            "PUSH [256]", "PULL [-1]", "SET 1 [1", "WAIT 0", "OUT",
+            "PUSH [256]", "PUSHNB [256]", "PUSHNB 1", "PULL [-1]", "SET 1 [1", "WAIT 0", "OUT",
             "PUSH 0", "LOOP top [1]", "JMP top [0]", "BR 0 1 top [2]",
             "JMP missing", "JMP 0", "top: PULL", "1bad: PUSH", "XYZ",
             "DRIVE 16 0", "DRIVE 0 16", "DRIVE 0", "DRIVE 0 0 [16]",

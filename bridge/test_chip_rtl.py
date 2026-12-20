@@ -13,9 +13,17 @@ from bridge.test_programs import uart_frames
 
 
 EN, RESET_N, CS, SCK, MOSI = 0x800, 0x1000, 0x400, 0x200, 0x100
-TARGET, NACK_ADDR, NACK_DATA, STRETCH = 0x2000, 0x4000, 0x8000, 0x10000
+TARGET, NACK_ADDR, NACK_DATA = 0x2000, 0x4000, 0x8000
 IDLE = EN | RESET_N | CS | 0xff
 EXPECT_CRC = os.environ.get("BRIDGE_EXPECT_CRC", "1") != "0"
+
+
+def stretch(ticks):
+    """Add ticks to the first address bit's 16 low clocks, including its fall."""
+    return (15 + ticks) << 16
+
+
+STRETCH = stretch(65)  # Original 80-tick target hold after the falling edge.
 
 
 class Bench:
@@ -143,6 +151,81 @@ class ChipTests(unittest.TestCase):
                          [f"101000000{byte:08b}0" for byte in PAYLOAD])
         self.assertFalse(any(row & 8 for row in bus.trace[second]))
 
+    def test_uart_overload(self):
+        bus = Bench()
+        config = image("uart-i2c")
+        log = bus.program(config)
+        cases = []
+        levels = uart_stimulus()  # Preserve fractional UART phase across frames.
+        # At 1470 the third offer and first pull coincide on a full FIFO.
+        for extra in (1469, 1470, 1600):
+            bus.target = TARGET | stretch(extra)
+            first = bus.uart(levels[:1000]).start
+            bus.target = TARGET
+            end = bus.uart(chain(levels[1000:], repeat(1, 3000))).stop
+            cases.append((extra, slice(first, end), bus.command(Cmd.STATUS),
+                          bus.command(Cmd.READ, 0x4a)))
+            bus.command(Cmd.STOP)
+            bus.command(Cmd.START)
+        restarted = bus.command(Cmd.STATUS)
+        bus.run()
+        bus.verify(config, log)
+        normal = Status.RUNNING | Status.RUN_REQUESTED
+        if EXPECT_CRC:
+            normal |= Status.CRC_PRESENT
+        self.assertEqual(bus.read(restarted), normal)
+        for extra, segment, status, crc in cases:
+            with self.subTest(stretch=extra):
+                rows = bus.trace[segment]
+                edges = [i for i in range(1, len(rows)) if (rows[i] ^ rows[i - 1]) & 4]
+                self.assertEqual(edges[1] - edges[0], 16 + extra)
+                dropped = extra >= 1470
+                payload = bytes.fromhex("96 00 53") if dropped else PAYLOAD
+                self.assertEqual(i2c_frames(rows), [f"101000000{b:08b}0" for b in payload])
+                self.assertEqual(bus.read(status), normal | (Status.TX_DROP_A if dropped else 0))
+                expected_crc = 0x6a if dropped else 0x4b
+                self.assertEqual(bus.read(crc), expected_crc if EXPECT_CRC else 0)
+
+    def test_sustained_overload_and_recovery(self):
+        bus = Bench()
+        bus.program(image("uart-i2c"))
+        bus.target = TARGET | stretch(1600)  # Every transaction, below WAIT timeout.
+        stream = bus.uart(chain(repeat(1, 20), uart_frames(range(24)), repeat(1, 5500)))
+        bus.target = TARGET
+        status = bus.command(Cmd.STATUS)
+        recovered = bus.uart(chain(uart_frames([0xa5]), repeat(1, 1000)))
+        sticky = bus.command(Cmd.STATUS)
+        bus.command(Cmd.CLEAR)
+        cleared = bus.command(Cmd.STATUS)
+        bus.run()
+        # Two initial slots. B frees the first 1867 ticks after byte 0's
+        # offer, then one every 2135 ticks. The next whole frame gets each slot.
+        accepted = [0, 1, 3, 5, 8, 10, 12, 15, 17, 20, 22]
+        self.assertEqual(i2c_frames(bus.trace[stream]), [f"101000000{b:08b}0" for b in accepted])
+        self.assertEqual(i2c_frames(bus.trace[recovered]), ["101000000101001010"])
+        for samples in (status, sticky):
+            self.assertEqual(bus.read(samples), bus.read(cleared) | Status.TX_DROP_A)
+        self.assertFalse(bus.read(cleared) & (Status.TX_DROP_A | Status.TX_DROP_B | Status.OVERRUN))
+
+    def test_drop_on_clear_and_stop_retention(self):
+        bus = Bench()
+        # Fill B-to-A, then offer exactly on the host CLEAR commit edge.
+        source = assemble("PUSH\nPUSH\nWAIT 7 0\nPUSHNB\nend: JMP end")
+        bus.program({0: 0xa000, **dict(enumerate(source, 32))})
+        clear = bus.command(Cmd.CLEAR)
+        commit = clear[-1] + 8
+        bus.steps[commit - 3] &= ~0x80  # Two synchronizer ticks, then WAIT.
+        status = bus.command(Cmd.STATUS)
+        bus.command(Cmd.STOP)
+        stopped = bus.command(Cmd.STATUS)
+        bus.command(Cmd.START)
+        restarted = bus.command(Cmd.STATUS)
+        bus.run()
+        mask = Status.TX_DROP_A | Status.TX_DROP_B
+        self.assertEqual(bus.read(status) & mask, Status.TX_DROP_B)
+        self.assertEqual(bus.read(stopped) & mask, Status.TX_DROP_B)
+        self.assertEqual(bus.read(restarted) & mask, 0)
+
     def test_i2c_nack_stretch_and_timeout(self):
         bus = Bench()
         bus.target = TARGET
@@ -151,8 +234,11 @@ class ChipTests(unittest.TestCase):
         for mode in (0, STRETCH, NACK_ADDR, NACK_DATA, 0):
             bus.target = TARGET | mode
             traces.append(bus.uart(chain(uart_frames([0x96]), repeat(1, 1100))))
-        bus.uart(uart_frames([0xff]))
-        stuck = bus.hold(2300, 0xfb)  # SCL forced low during the address
+        # The third byte overflows before the stuck address clock times out.
+        bus.target = TARGET | stretch(2020)
+        bus.uart(uart_frames(PAYLOAD[:3]))
+        stuck = bus.hold(2300, 0xfb)
+        bus.target = TARGET
         status = bus.command(Cmd.STATUS)
         bus.command(Cmd.STOP)
         stopped = bus.command(Cmd.STATUS)
@@ -171,6 +257,9 @@ class ChipTests(unittest.TestCase):
         self.assertGreater(last_low(traces[1]), last_low(traces[0]) + 50)
         self.assertEqual(bus.trace[stuck][-1] >> 24, 0)
         self.assertEqual(bus.read(status) & 15, Status.TIMEOUT_B | Status.FAULT)
+        self.assertTrue(bus.read(status) & Status.TX_DROP_A)
+        self.assertTrue(bus.read(stopped) & Status.TX_DROP_A)
+        self.assertFalse(bus.read(restarted) & Status.TX_DROP_A)
         self.assertEqual(bus.read(stopped) & 15, 0)
         self.assertEqual(bus.read(restarted) & 15, Status.RUNNING)
         self.assertEqual(i2c_frames(bus.trace[recovered]), ["101000000010100110"])
@@ -267,6 +356,8 @@ class ChipTests(unittest.TestCase):
         source = assemble("LDI 49\nPUSH\nLDI 50\nPUSH\nLDI 51\nPUSH\nend: JMP end")
         bus.program({**dict(enumerate(source)), 32: 0xa000})
         crc = bus.command(Cmd.READ, 0x4a)
+        status = bus.command(Cmd.STATUS)
         bus.run()
         # CRC-8 of ASCII 12, with 3 still blocked.
         self.assertEqual(bus.read(crc), 0x72 if EXPECT_CRC else 0)
+        self.assertFalse(bus.read(status) & (Status.TX_DROP_A | Status.TX_DROP_B))

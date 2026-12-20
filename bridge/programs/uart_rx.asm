@@ -7,7 +7,7 @@ data:
     IN 0 LSB [85]       # 130, 217, ..., 739
     LOOP data           # One more tick per bit, even on exit.
     BR 0 0 bad_stop     # 826
-    PUSH                # 827. Publish only a validated byte.
+    PUSHNB              # 827. Drop on full so the next start stays in phase.
     JMP seek
 
 bad_stop:

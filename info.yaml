@@ -39,7 +39,7 @@ pinout:
   uio[1]: "GPIO 1 (SPI MOSI or I2C SDA)"
   uio[2]: "GPIO 2 (SPI SCK or I2C SCL)"
   uio[3]: "GPIO 3 (SPI CS_n or I2C NACK)"
-  uio[4]: "GPIO 4"
+  uio[4]: "GPIO 4 (optional UART grant)"
   uio[5]: "GPIO 5"
   uio[6]: "GPIO 6"
   uio[7]: "GPIO 7"

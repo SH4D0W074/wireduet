@@ -52,6 +52,21 @@ class HostTests(unittest.TestCase):
         self.assertEqual(device, registers)
         self.assertEqual(commands, [4, 6, 7] + [1] * len(device) + [2] * len(device) + [5, 3, 5])
 
+    def test_grant_is_opt_in_for_either_preset(self):
+        for preset in ("uart-spi", "uart-i2c"):
+            ordinary = image(preset)
+            paced = image(preset, grant=True)
+            self.assertEqual((ordinary[0x44], paced[0x44]), (0, 0x10))
+            self.assertEqual((ordinary[6], paced[8]), (0x6100, 0x6000))
+            for addr in range(0x20, 0x4A):
+                if addr != 0x44:
+                    self.assertEqual(ordinary.get(addr), paced.get(addr))
+            output = StringIO()
+            with redirect_stdout(output):
+                main([preset, "--grant"])
+            self.assertEqual([bytes.fromhex(s) for s in output.getvalue().splitlines()],
+                             list(sequence(paced)))
+
     def test_abort_before_start(self):
         for fail_on in (Cmd.STOP, Cmd.READ, Cmd.STATUS):
             commands = []

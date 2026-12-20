@@ -2,7 +2,7 @@ PYTHON ?= python3
 YOSYS ?= yosys
 IHP_STDCELL ?= $(PDK_ROOT)/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell
 IHP_DIR := $(abspath $(IHP_STDCELL))
-LIB := $(IHP_DIR)/lib/sg13cmos5l_stdcell_typ_1p50V_25C.lib
+LIB := $(IHP_DIR)/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib
 MODELS := $(IHP_DIR)/verilog/sg13cmos5l_udp.v:$(IHP_DIR)/verilog/sg13cmos5l_stdcell.v
 RTL := src/*.v
 
@@ -66,7 +66,7 @@ chip-gates-no-crc: chip-0
 chip-gates chip-gates-no-crc: require-sim
 	cd .. && BRIDGE_CHIP=bridge/build/$(filter chip-%,$^).v BRIDGE_CELL_MODELS="$(MODELS)" \
 	    BRIDGE_EXPECT_CRC=$(subst chip-,,$(filter chip-%,$^)) \
-	    $(PYTHON) -m unittest bridge.test_chip_rtl -v
+	    $(PYTHON) -m unittest bridge.test_chip_rtl bridge.test_uart_grant -v
 
 chip-waves: require-sim
 	mkdir -p build

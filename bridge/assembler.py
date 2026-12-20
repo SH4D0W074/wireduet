@@ -50,6 +50,12 @@ def _encode(text, labels):
         if len(args) != 1 or args[0] not in labels:
             raise ValueError("CALL requires one defined target label")
         return (Opcode.JMP << 12) | 0x100 | labels[args[0]]
+    if name == "PUSHNB":
+        # PUSH argument bit 0 selects a single attempt, with the usual delay.
+        name = "PUSH"
+        arg = 1
+    else:
+        arg = 0
     try:
         op = Opcode[name]
     except KeyError:
@@ -78,7 +84,6 @@ def _encode(text, labels):
     if len(args) != expected:
         raise ValueError(f"wrong number of operands for {op.name}")
 
-    arg = 0
     if op in (Opcode.WAIT, Opcode.BR):
         arg = (_number(args[0], 7) << 1) | _number(args[1], 1)
     elif op == Opcode.COUNT:

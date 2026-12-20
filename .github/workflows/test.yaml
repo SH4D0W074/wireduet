@@ -9,6 +9,24 @@ permissions:
   contents: read
 
 jobs:
+  formal:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: YosysHQ/setup-oss-cad-suite@v4
+        with:
+          version: '2026-12-16'
+      - name: Run formal safety proofs and generate witness traces
+        run: make -C formal
+      - name: Save formal logs and traces
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: wireduet-formal
+          retention-days: 14
+          path: formal/build/
+
   test:
     runs-on: ubuntu-26.04
     timeout-minutes: 15

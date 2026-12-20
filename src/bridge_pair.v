@@ -21,6 +21,7 @@ module bridge_pair #(
     output wire [7:0]  synced,
     output wire        byte_valid, // accepted A-to-B transfer
     output wire [7:0]  byte_data,
+    output wire [1:0]  tx_drop,    // rejected nonblocking offers, {B, A}
     output reg  [1:0]  timeout,
     output reg         fault
 );
@@ -81,7 +82,7 @@ module bridge_pair #(
         .clk(clk), .reset(clear_exec), .pins(sync2),
         .instr(instr_a), .instr_valid(valid_a), .pc(pc_a),
         .rx_valid(valid_ba), .rx_data(rx_a), .rx_pop(pop_ba),
-        .tx_ready(ready_ab), .tx_push(push_ab), .tx_data(tx_a),
+        .tx_ready(ready_ab), .tx_push(push_ab), .tx_drop(tx_drop[0]), .tx_data(tx_a),
         .controls(out_a[3:1]), .data_out(out_a[0]), .drive_oe(oe_a),
         .fault(), .fault_now(fault_now_a), .timeout_now(timeout_a)
     );
@@ -89,7 +90,7 @@ module bridge_pair #(
         .clk(clk), .reset(clear_exec), .pins(sync2),
         .instr(instr_b), .instr_valid(valid_b), .pc(pc_b),
         .rx_valid(valid_ab), .rx_data(rx_b), .rx_pop(pop_ab),
-        .tx_ready(ready_ba), .tx_push(push_ba), .tx_data(tx_b),
+        .tx_ready(ready_ba), .tx_push(push_ba), .tx_drop(tx_drop[1]), .tx_data(tx_b),
         .controls(out_b[3:1]), .data_out(out_b[0]), .drive_oe(oe_b),
         .fault(), .fault_now(fault_now_b), .timeout_now(timeout_b)
     );

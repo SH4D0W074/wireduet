@@ -1,9 +1,11 @@
 """Run the bridge programs against an I²C target reacting only to pin edges."""
 
 from itertools import chain, repeat
+from math import gcd
 import unittest
 
 from bridge.assembler import assemble
+from bridge.contract import BAUD, CLOCK_HZ, PAYLOAD
 from bridge.demo import PROGRAMS
 from bridge.model import Pair, WaitTimeout
 from bridge.test_programs import uart_frames
@@ -14,7 +16,7 @@ def bits(byte):
 
 
 class I2CTargetTests(unittest.TestCase):
-    def run_bus(self, payload, *, nack=(), stretch=0):
+    def run_bus(self, payload, *, nack=(), stretch=0, expected_payload=None, phase=0):
         """nack selects (transaction index, byte index), 0 for address or 1 for data."""
         dut = Pair(*(assemble((PROGRAMS / name).read_text())
                      for name in ("uart_rx.asm", "i2c_tx.asm")))
@@ -25,7 +27,7 @@ class I2CTargetTests(unittest.TestCase):
         ack = False
         prev_sda = prev_scl = 1
         pulse_start = None
-        levels = chain(repeat(1, 20), uart_frames(payload), repeat(1, 3000))
+        levels = chain(repeat(1, 20), uart_frames(payload, phase=phase), repeat(1, 3000))
         for tick, rx in enumerate(levels):
             # Resolve wired-AND pull-ups before the next engine clock.
             values = dut.b.data | (dut.b.controls << 1)
@@ -69,8 +71,10 @@ class I2CTargetTests(unittest.TestCase):
         self.assertIsNone(frame, "missing STOP")
         self.assertIsNone(pulse_start, "NACK output stuck high")
         self.assertEqual((prev_sda, prev_scl), (1, 1))
-        self.assertEqual(len(frames), len(payload))
-        for i, byte in enumerate(payload):
+        if expected_payload is None:
+            expected_payload = payload
+        self.assertEqual(len(frames), len(expected_payload), frames)
+        for i, byte in enumerate(expected_payload):
             expected = bits(0x50 << 1) + [int((i, 0) in nack)]
             if (i, 0) not in nack:
                 expected += bits(byte) + [int((i, 1) in nack)]
@@ -90,9 +94,32 @@ class I2CTargetTests(unittest.TestCase):
         stretched = self.run_bus([0x96], stretch=73)
         self.assertEqual(stretched[0] - normal[0], 73)
 
+    def test_full_queue_drops_only_the_blocked_frame(self):
+        for nack in ((), ((0, 0),), ((0, 1),)):
+            with self.subTest(nack=nack):
+                self.run_bus(PAYLOAD, stretch=1600, nack=nack,
+                             expected_payload=bytes.fromhex("96 00 53"))
+                self.assertEqual(self.dut.tx_drops, 1)
+
+    def test_full_boundary_across_uart_phases(self):
+        # 3125/36 clocks per bit gives 36 distinct sampled waveforms.
+        for phase in range(0, BAUD, gcd(BAUD, CLOCK_HZ)):
+            # The third start is 1736 or 1737 ticks after the first. The
+            # first PULL follows the first offer by 268 + stretch ticks here,
+            # one tick later than in chip_tb because of external drive timing.
+            start3 = (20 * CLOCK_HZ - phase + BAUD - 1) // BAUD
+            for extra in (1467, 1468, 1469, 1600):
+                with self.subTest(phase=phase, stretch=extra):
+                    full = 268 + extra >= start3
+                    expected = bytes.fromhex("96 00 53") if full else PAYLOAD
+                    self.run_bus(PAYLOAD, phase=phase, stretch=extra, expected_payload=expected)
+                    self.assertEqual(self.dut.tx_drops, int(full))
+
     def test_stuck_clock_times_out_and_releases_pins(self):
         with self.assertRaises(WaitTimeout):
-            self.run_bus([0x96], stretch=3000)
+            self.run_bus(PAYLOAD, stretch=3000)
         self.assertEqual(self.stretched, 2000)
         self.assertTrue(self.dut.fault and self.dut.timeout)
+        self.assertEqual(self.dut.tx_drops, 1)
+        self.assertFalse(self.dut.ab)
         self.assertEqual((self.dut.a.drive_oe, self.dut.b.drive_oe), (0, 0))
