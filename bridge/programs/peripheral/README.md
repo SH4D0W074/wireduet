@@ -46,7 +46,9 @@ The [image builder](__init__.py) returns register values for the existing
 [host loader](../../host.md). Select one image per run. Loading erases the
 old programs and checks readback before starting both engines. Both
 engines use 10 MHz. The loader assumes a 60 MHz system clock, or accepts
-`system_mhz=10` to reproduce the original tests below.
+`system_mhz=10` to reproduce the original tests below. Both images set
+register `0x4E` to one and check its readback. Use hardware with this
+register for the abort behaviour described below.
 
 ```python
 from bridge.host import load
@@ -66,7 +68,8 @@ finishes. The host SPI port then stays deselected throughout the exchanges.
 2. Keep CS low and SCK low until READY rises. READY is a custom extension.
 3. Clock out eight response bits, sampling MISO on rising edges. Allow
    ten 10 MHz engine ticks after the last falling edge before raising CS,
-   then leave CS high for at least ten engine ticks as in the test.
+   then leave CS high for at least ten engine ticks (1 µs), including
+   between an aborted command and the next selection.
 
 The [controller](../../tests/peripheral/bench.py) uses a fixed clock schedule
 and checks READY against it. This exposes timing differences even when both
@@ -88,21 +91,38 @@ at bit centres, validates the stop bit and starts replying 14.5 µs after
 the stop centre. It has no SPI input or preloaded command list. Local B
 leaves the new request queued during a 1,799-tick delay, pushes its old
 value and only then consumes the new byte. The timing match assumes this
-peer turnaround and clock phase. Changing UART latency changes relay timing.
+peer turnaround and clock phase at a 10 MHz system clock. At 60 MHz with
+both engines divided by six, input synchronisation takes a smaller fraction
+of an engine tick. The two images can assert READY at slightly different
+times. In either case, sample READY before clocking the reply.
 
-## Abort and recovery limits
+## Abort and recovery
 
-- A checks CS once after the blocking `PULL`. Holding CS high through
-  that check discards the reply, but the register has already changed.
-  Reselecting too soon can expose the stale reply without a new command.
-- If SCK stops mid-command, A can time out. Deselecting after READY and
-  stopping SCK leaves READY high and MISO driven until A times out.
-  Avoid sharing MISO with another selected device during recovery.
-- The 4,095-tick limit applies to each pin `WAIT`. **`PULL` has no timeout.**
-  In the clean-frame test a UART start sampled at tick 4,883 still yields
-  READY at 5,717. One tick later, or with no reply, B faults at 4,885 and
-  both engines release their pins.
-- After an abort, stop controller traffic, inspect STATUS and issue STOP.
-  Drain any pending external reply and reset the peer's state if necessary
-  before START. STOP/START clears the FIFOs and reseeds local B to `A5`.
-  The external peer has its own state.
+Raise CS even if SCK has stopped. The CS input directly disables MISO
+and holds READY low without waiting for SCK or an engine tick. This is
+a combinational path with a finite physical delay. The two-stage input
+synchroniser delivers the rising edge to the state logic on the third
+system edge counting the first sample. Keep the system clock running
+and respect the 1 µs CS-high gap. Very short pulses can escape sampling.
+
+| When CS rises | Result |
+| --- | --- |
+| Before A commits its `PUSH` | A abandons the partial request and starts again at word zero. |
+| While A waits for B | B finishes the accepted request. The old reply is discarded, even if it arrives on the abort edge or after reselection. |
+| During the reply | MISO releases and the rest of that reply is abandoned. B keeps the new register value. |
+
+Select again and send a complete new command. An earlier accepted write
+still updates the exchange register. For example, after an accepted
+`96` followed by an abort, a new command `53` returns `96`, then the
+next command returns `53`. A new request can wait at `PUSH` while B
+finishes the canceled exchange. **Wait for a fresh READY** before
+clocking the reply. The fixed gap in the clean-frame test is too short
+for some retries. The UART relay allows 60 engine ticks after its reply
+for the external peer to finish the stop bit.
+
+The guard assumes exactly one response per committed request. A selected
+controller that stops SCK can still time out on A. A missing UART response
+can still time out on B. The 4,095-tick limit applies to each pin `WAIT`.
+`PULL` itself has no timeout. On a fault, inspect STATUS, issue STOP,
+let any external reply finish, then START. STOP/START clears both FIFOs
+and reseeds local B to `A5`. The external peer retains its own state.

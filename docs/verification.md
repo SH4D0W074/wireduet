@@ -32,7 +32,11 @@ Several tests reuse the assembler or firmware. Independent literal encodings and
 
 The [60 MHz pin tests](../bridge/test_engine_rates.py) decode every SPI clock and data level with both engines fast, both divided and either mixed setting. They also check the 1 Mbaud receiver, grant behaviour and CRC. A 100 µs stretch must pass on the divided I²C controller and fault when the test forces full rate. The last two cases check the extra SCL hold boundary at 11,998 and 11,999 system clocks.
 
-The [formal suite](../formal/README.md) covers 66 scenarios across four blocks. It checks the rate register, divider phase and pause behaviour. The memory harness abstracts the engine outputs, so the [pair tests](../bridge/test_pair_rtl.py) separately exercise both FIFO directions and a peer fault during a pause.
+The [formal suite](../formal/README.md) covers 83 scenarios across five harnesses. It checks the rate register, divider phase and pause behaviour. The [pair proof](../formal/README.md#engine-pair) uses two real engines and both queues with unconstrained instruction streams. The [pair tests](../bridge/test_pair_rtl.py) also exercise loaded programs at all four rate combinations.
+
+## SPI peripheral aborts
+
+The [peripheral tests](../bridge/tests/peripheral/test_peripheral.py) probe MISO and READY after CS rises and before the next clock edge. They abort partial commands, blocked replies and partial readbacks, then send fresh commands on 10 and 60 MHz system clocks. A sweep around the local reply covers cancellation coincident with the FIFO handoff. A selected controller with a stalled clock and a missing UART response remain separate timeout tests.
 
 ## Reproduce the evidence
 

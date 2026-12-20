@@ -67,7 +67,7 @@ engine enables for A and B. Python callers can pass `system_mhz`, `a_mhz`,
 
 With a 10 MHz board clock use `--system-mhz 10`. Both engines then run
 on every system edge. Use the matching loader from an older revision
-for hardware that lacks register `0x4D`.
+for hardware that lacks either `0x4D` or `0x4E`.
 
 At 60 MHz, A uses the [115,200 baud](programs/uart_rx_60mhz.asm) or
 [1 Mbaud](programs/uart_rx_60mhz_1m.asm) receiver. The 1 Mbaud option
@@ -172,6 +172,7 @@ bits must be zero. Unwritten program words read as zero and fault on fetch.
 | 4B | Read | First captured tick. Check capture valid before using it. |
 | 4C | Read | Current system tick counter during execution |
 | 4D | R/W | Bit 0 divides A by six, bit 1 divides B by six. Bits 15–2 must be zero. |
+| 4E | R/W | Bit 0 enables SPI+READY abort recovery. Bits 15–1 must be zero. |
 
 Register `0x4D` resets to zero, so both engines start at full speed unless
 configured. Read it at any time. Writes while running or with reserved bits
@@ -180,6 +181,19 @@ the setting. Custom images should explicitly include
 `registers[0x4D] = speed_bits(system_mhz, a_mhz, b_mhz)` from `bridge.host`.
 For 10 MHz A and 60 MHz B on a 60 MHz board, send `01 4D 00 01` while
 stopped and verify the reply to `02 4D 00 00` before START.
+
+Register `0x4E` resets to zero. Only write it while stopped. STOP and
+ERASE retain the selection, so each preset writes it explicitly. The
+UART input presets use zero. The [SPI peripheral](programs/peripheral/README.md#abort-and-recovery)
+uses one with UIO0 as CS_n, UIO3 as MISO and UIO4 as READY. This is
+independent of the host SPI port. Use one request and one response per
+selection, with one blocking PUSH followed by a PULL on A.
+
+While enabled, high CS_n masks the MISO output enable and READY value
+directly. A running push-pull READY route `0x11` stays enabled through
+the restart. The synchronised rising edge restarts A and drops the old
+reply. B finishes any request that A already queued. Wait at least 1 µs
+with CS high and wait for READY again after sending the new command.
 
 | STATUS bit | Meaning |
 | --- | --- |

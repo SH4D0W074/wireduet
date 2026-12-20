@@ -15,7 +15,8 @@ class HostTests(unittest.TestCase):
         self.assertEqual(frame(Cmd.READ, 0x4D), bytes.fromhex("024d0000"))
         for args in [(8,), (Cmd.WRITE, -1), (Cmd.WRITE, 0, 65536),
                      (Cmd.WRITE, 0x40, 32), (Cmd.WRITE, 0x4A), (Cmd.WRITE, 0x4C),
-                     (Cmd.WRITE, 0x4D, 4), (Cmd.WRITE, 0x4D, 0x8000), (Cmd.READ, 0x4E),
+                     (Cmd.WRITE, 0x4D, 4), (Cmd.WRITE, 0x4D, 0x8000), (Cmd.READ, 0x4F),
+                     (Cmd.WRITE, 0x4E, 2), (Cmd.WRITE, 0x4E, 0x8001),
                      (Cmd.READ, 0, 1), (Cmd.START, 1), (Cmd.STATUS, 0, 1)]:
             with self.subTest(args=args), self.assertRaises(ValueError):
                 frame(*args)
@@ -25,6 +26,7 @@ class HostTests(unittest.TestCase):
             registers = image(preset)
             self.assertEqual(registers[0], 0x102A)
             self.assertEqual(registers[0x4D], 3)
+            self.assertEqual(registers[0x4E], 0)
             self.assertIn(0x20, registers)
             self.assertEqual([registers[i] for i in range(0x40, 0x4a)],
                              [0, *routes, 0x16, 0, 0, 0, 0, 0, 7])

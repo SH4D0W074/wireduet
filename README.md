@@ -64,7 +64,7 @@ A blocked pin wait can fault both engines and release all outputs. The I²C exam
 
 The default UART presets require `PUSHNB`. The earlier [routed design](docs/physical-design.md) faults on this instruction. Its original presets and the grant program use blocking `PUSH`.
 
-The [peripheral example](bridge/programs/peripheral/README.md) demonstrates a programmable SPI endpoint. The [software trace experiment](bridge/trace.md) records and replays model events, including dropped bytes.
+The [peripheral example](bridge/programs/peripheral/README.md) demonstrates a programmable SPI endpoint. Its optional [abort recovery](bridge/programs/peripheral/README.md#abort-and-recovery) releases MISO on deselection and prevents an old response from reaching a new transaction. A request already queued for B still takes effect. The [software trace experiment](bridge/trace.md) records and replays model events, including dropped bytes.
 
 ## Try it
 
@@ -94,13 +94,14 @@ WireDuet targets the [Jane Street protocol emulator competition](https://blog.ja
 
 | Check | Result |
 | --- | --- |
-| Model, assembler, host and RTL suite | 103 tests passed |
+| Model, assembler, host and RTL suite | 108 tests passed |
 | [Engine rates](bridge/test_engine_rates.py) | Four rate combinations, 1 and 6 MHz SPI, UART grant, and I²C timeout boundaries |
 | [FIFO formal verification](formal/README.md#fifo) | Unbounded safety proof passed, all 7 cover scenarios reached |
-| [GPIO formal verification](formal/README.md#gpio) | Unbounded safety proof passed, all 9 cover scenarios reached |
-| [Program memory and rate selection](formal/README.md#program-memory) | Unbounded safety proof passed, all 15 cover scenarios reached |
+| [GPIO and SPI pin protection](formal/README.md#gpio) | Unbounded safety proof passed, all 11 cover scenarios reached |
+| [Program memory and configuration](formal/README.md#program-memory) | Unbounded safety proof passed, all 19 cover scenarios reached |
 | [Instruction engine formal verification](formal/README.md#instruction-engine) | Unbounded safety proof passed for both idle settings, all 35 cover scenarios reached |
-| Generic engine-pair netlist | 7 tests passed, including bidirectional backpressure at all rates |
+| [Engine pair and SPI recovery](formal/README.md#engine-pair) | Unbounded safety proof passed, all 11 cover scenarios reached |
+| Generic engine-pair netlist | 8 tests passed, including backpressure and canceled replies at all rates |
 | [Tiny Tapeout cocotb test](test/README.md) | RTL smoke test at 60 MHz with both engines at 10 MHz |
 
 ### Previous physical build

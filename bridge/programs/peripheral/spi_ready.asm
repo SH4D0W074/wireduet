@@ -1,4 +1,5 @@
 # A: mode 0, MSB first. CS_n, SCK, MOSI on UIO0..2, MISO and READY on 3..4.
+# Requires register 0x4E enabled. CS_n rising restarts A at idle even in PULL.
 idle:
     DRIVE 0 2           # Release MISO, drive READY low
     TIMEOUT 0

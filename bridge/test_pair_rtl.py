@@ -131,6 +131,26 @@ class PairRTLTests(unittest.TestCase):
             expected += [0x6e] * min(length, 6) + [FAULT | IDLE] * (length // 7) + [IDLE]
         self.assertEqual(run_pair(setup + vectors)[len(setup):], expected)
 
+    def test_guard_discards_delayed_reply(self):
+        # A sends one bit as a byte. B echoes it after a long delay. Abort
+        # the zero request and select again with a one before B can answer.
+        a = assemble("WAIT 0 1\nWAIT 0 0\nIN 1 LSB\nPUSH\nPULL\nOUT MSB 3\nhold: JMP hold")
+        b = assemble("echo: PULL [80]\nPUSH\nJMP echo")
+        setup = load(a, b)
+        pins = [1] * 24 + [0] * 36 + [1] * 24 + [2] * 1100 + [1] * 24
+        for slow in range(4):
+            with self.subTest(slow=slow):
+                ref = Pair(a, b, slow=slow, idle_controls=(0, 2), spi_guard=True)
+                guard_run = RUN | (1 << 35) | slow << 33
+                rows = run_pair(setup + [guard_run | p for p in pins])[len(setup):]
+                for tick, (p, actual) in enumerate(zip(pins, rows)):
+                    ref.step(p)
+                    expected = (ref.a.controls << 5) | (ref.a.data << 4) | IDLE
+                    self.assertEqual(actual, expected, f"tick {tick}")
+                self.assertEqual(set(rows), {IDLE, 0x74})  # Only the new reply can drive.
+                self.assertEqual(rows[-1], IDLE)
+                self.assertFalse(ref.pending or ref.draining or ref.ab or ref.ba)
+
     def test_load_protection_fault_and_reset(self):
         a = assemble("SET 3\nJMP parked\nparked: JMP parked")
         b = assemble("SET 7")  # second fetch is deliberately missing

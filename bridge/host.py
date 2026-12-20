@@ -40,6 +40,7 @@ class Status(IntFlag):
 PROGRAMS = Path(__file__).with_name("programs")
 PRESETS = {"uart-spi": "spi_tx.asm", "uart-i2c": "i2c_tx.asm"}
 SPEED_REG = 0x4D
+SPI_GUARD_REG = 0x4E
 RECEIVERS = {
     # Engine A MHz, baud, per-frame grant
     (10, 115_200, False): "uart_rx.asm",
@@ -52,12 +53,14 @@ RECEIVERS = {
 def frame(cmd, addr=0, data=0) -> bytes:
     """Encode one request. Only WRITE carries data."""
     cmd = Cmd(cmd)
-    if not 0 <= addr <= SPEED_REG or not 0 <= data <= 0xFFFF:
+    if not 0 <= addr <= SPI_GUARD_REG or not 0 <= data <= 0xFFFF:
         raise ValueError("register address or data out of range")
     if cmd == Cmd.WRITE:
         if 0x4A <= addr <= 0x4C:
             raise ValueError("read-only register")
-        if (0x40 <= addr <= 0x48 and data > 0x1F) or (addr == SPEED_REG and data > 3):
+        if ((0x40 <= addr <= 0x48 and data > 0x1F)
+                or (addr == SPEED_REG and data > 3)
+                or (addr == SPI_GUARD_REG and data > 1)):
             raise ValueError("reserved configuration bits")
     elif data or (cmd != Cmd.READ and addr):
         raise ValueError(f"unexpected operands for {cmd.name}")
@@ -104,6 +107,7 @@ def image(preset="uart-spi", *, grant=False, system_mhz=60, a_mhz=10, b_mhz=10,
     registers[0x48] = 0       # Capture disabled
     registers[0x49] = 0x07    # CRC seed 0, polynomial 0x07
     registers[SPEED_REG] = slow  # STOP and ERASE retain the previous selection.
+    registers[SPI_GUARD_REG] = 0  # Pin 0 carries UART RX in these presets.
     return registers
 
 

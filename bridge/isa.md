@@ -132,6 +132,11 @@ With the I²C routes this releases both bus lines and deasserts NACK.
   both transfers together. The rejected PUSHNB raises `tx_drop` for that
   edge without a FIFO write or CRC update. [STATUS bits 10 and 11](host.md)
   retain these events. A fault on the same edge cancels both offers.
+* The optional [SPI+READY guard](programs/peripheral/README.md#abort-and-recovery)
+  reserves one reply per request. After A commits a PUSH, its next PUSH
+  waits for B to send the response. A synchronised CS rising edge restarts
+  A, clears the B-to-A queue and discards any outstanding response. It
+  leaves B and the A-to-B queue running. Use blocking PUSH in this mode.
 * A nonzero `TIMEOUT n` persists until changed or execution is reset.
   Each `WAIT` starts with the full budget. A match on sample `n` succeeds.
   A miss on that sample faults. Post-match delays and FIFO stalls on

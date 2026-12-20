@@ -17,7 +17,7 @@ smtbmc boolector
 read_verilog -lib bridge_spi.v bridge_pair.v bridge_capture.v bridge_crc8.v
 read_verilog -formal bridge_gpio.v tt_um_sh4d0w074_wireduet.v
 select -module tt_um_sh4d0w074_wireduet
-expose run routes fault out_a out_b oe_a oe_b commit cmd addr wdata
+expose run routes spi_guard fault out_a out_b oe_a oe_b commit cmd addr wdata
 select -clear
 read_verilog -formal -sv gpio_formal.sv
 hierarchy -check -top gpio_formal

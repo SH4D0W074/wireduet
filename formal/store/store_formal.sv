@@ -39,7 +39,7 @@ module store_formal (
     // Bypass the host's write filter in a second instance. The parallel
     // port must independently block both write strobes while running.
     bridge_pair live (
-        .clk(clk), .reset(1'b0), .run(1'b1), .slow(data[1:0]),
+        .clk(clk), .reset(1'b0), .run(1'b1), .slow(data[1:0]), .spi_guard(data[2]),
         .load_we(dut.commit), .load_addr(addr[5:0]), .load_word(data),
         .pins(uio_in), .out_a(), .out_b(), .oe_a(), .oe_b(), .read_word(),
         .synced(), .byte_valid(), .byte_data(), .tx_drop(), .timeout(), .fault()
@@ -68,12 +68,32 @@ module store_formal (
             speed_accepted: assert (dut.command_error == $past(dut.command_error));
     end
 
+    // Only a valid stopped write changes the guard, even after a fault.
+    wire guard_write = dut.commit && dut.cmd == 8'h01 && addr == 8'h4e;
+    wire guard_read = dut.commit && read && addr == 8'h4e && data == 0;
+    wire bad_guard = guard_write && (run || data > 1);
+    reg guard;
+    always @(posedge clk) begin
+        if (reset) guard <= 0;
+        else if (guard_write && !bad_guard) guard <= data[0];
+        if (started && $past(!reset && bad_guard))
+            guard_rejected: assert (dut.command_error);
+        if (started && $past(!reset && (guard_read || (guard_write && !bad_guard))))
+            guard_accepted: assert (dut.command_error == $past(dut.command_error));
+    end
+
     // Count skipped edges down independently of the RTL's shared phase.
     // The first edge after a restart must enable both engines immediately.
     wire fetching = run && !stop && !reset;
     wire advance = fetching && !dut.fault && !dut.pair.fault_now_a && !dut.pair.fault_now_b;
     reg [2:0] skip;
+    // Reconstruct the CS edge directly from package samples. Detection
+    // uses the two synchronised samples, including on a skipped A tick.
+    reg [2:0] cs_history;
+    wire frame_end = guard && !cs_history[2] && cs_history[1];
     always @(posedge clk) begin
+        if (!advance) cs_history <= 3'b111;
+        else cs_history <= {cs_history[1:0], uio_in[0]};
         if (!advance) skip <= 0;
         else if (skip == 0) skip <= 5;
         else skip <= skip - 1'b1;
@@ -83,6 +103,12 @@ module store_formal (
             speed_config: assert (dut.slow == slow && dut.pair.slow == slow);
             if (read && addr == 8'h4d)
                 speed_readback: assert (dut.rdata == {14'd0, slow});
+            guard_config: assert (dut.spi_guard == guard && dut.pair.spi_guard == guard);
+            if (read && addr == 8'h4e)
+                guard_readback: assert (dut.rdata == {15'd0, guard});
+            cs_edge: assert (dut.pair.frame_end == frame_end);
+            abort_reset: assert (dut.pair.reset_a == (!advance || frame_end));
+            abort_issue: assert (dut.pair.issue_a == (dut.pair.tick_a && !frame_end));
             shared_clear: assert (dut.pair.clear_exec == !advance);
             phase_range: assert (skip <= 5);
             phase_count: assert (dut.pair.phase == (skip == 0 ? 3'd0 : 3'd6 - skip));
@@ -158,9 +184,17 @@ module store_formal (
                 slow_b: cover (dut.pair.tick_a && !dut.pair.tick_b);
                 both_resume: cover ($past(advance && skip == 1) && slow == 3 &&
                                     dut.pair.tick_a && dut.pair.tick_b);
+                abort_on_tick: cover (frame_end && dut.pair.tick_a && dut.pair.reset_a &&
+                                       !dut.pair.issue_a && dut.pair.tick_b);
+                abort_on_pause: cover (frame_end && !dut.pair.tick_a && dut.pair.reset_a &&
+                                        dut.pair.tick_b);
             end
             speed_locked: cover ($past(!reset && run && !dut.command_error && speed_write && data == 0) &&
                                  read && addr == 8'h4d && dut.rdata != 0 && dut.command_error);
+            guard_locked: cover ($past(!reset && run && !dut.command_error && guard_write && data == 0) &&
+                                 read && addr == 8'h4e && dut.rdata == 1 && dut.command_error);
+            guard_reserved: cover ($past(!reset && !run && !dut.command_error && guard_write && data == 3) &&
+                                   read && addr == 8'h4e && dut.rdata == 0 && dut.command_error);
             if (fetching && dut.pair.pc_a == slot && dut.pair.pc_b == slot) begin
                 separate_banks: cover (both && dut.pair.instr_a != dut.pair.instr_b);
                 valid_zero: cover (slot == 31 && dut.pair.valid_a &&

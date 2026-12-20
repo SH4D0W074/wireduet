@@ -10,6 +10,7 @@ module bridge_pair #(
     input  wire        reset,
     input  wire        run,
     input  wire [1:0]  slow,     // {B, A}, set for one tick per six clocks
+    input  wire        spi_guard, // A is the SPI+READY target, CS_n on pin 0
     input  wire        load_we,
     input  wire [5:0]  load_addr,  // {engine_select, word_address}
     input  wire [15:0] load_word,
@@ -87,13 +88,39 @@ module bridge_pair #(
     wire push_ab, ready_ab, pop_ab, valid_ab;
     wire push_ba, ready_ba, pop_ba, valid_ba;
     wire [7:0] tx_a, tx_b, rx_a, rx_b;
+
+    // Only the target restarts on CS rising. Use the synchronized edge
+    // even if the engine is paused or SCK stopped. B owns committed work.
+    reg prev_cs_n;
+    always @(posedge clk) begin
+        if (clear_exec) prev_cs_n <= 1;
+        else prev_cs_n <= sync2[0];
+    end
+    wire frame_end = spi_guard && sync2[0] && !prev_cs_n;
+    wire reset_a = clear_exec || frame_end;
+    wire issue_a = tick_a && !frame_end;
+
+    // The guarded protocol has one reply per accepted request. Flush any
+    // queued reply at deselection. If B is still busy, discard its next
+    // reply and hold a fresh PUSH until that reply has been consumed.
+    reg pending, draining;
+    always @(posedge clk) begin
+        if (clear_exec || !spi_guard || push_ba) begin
+            pending <= 0;
+            draining <= 0;
+        end else begin
+            if (push_ab) pending <= 1;
+            if (frame_end && pending) draining <= 1;
+        end
+    end
+    wire discard_reply = frame_end || draining;
     assign byte_valid = push_ab;
     assign byte_data = tx_a;
     bridge_engine #(.IDLE_CONTROLS(IDLE_A)) engine_a (
-        .clk(clk), .reset(clear_exec), .tick(tick_a), .pins(sync2),
+        .clk(clk), .reset(reset_a), .tick(issue_a), .pins(sync2),
         .instr(instr_a), .instr_valid(valid_a), .pc(pc_a),
         .rx_valid(valid_ba), .rx_data(rx_a), .rx_pop(pop_ba),
-        .tx_ready(ready_ab), .tx_push(push_ab), .tx_drop(tx_drop[0]), .tx_data(tx_a),
+        .tx_ready(ready_ab && !pending), .tx_push(push_ab), .tx_drop(tx_drop[0]), .tx_data(tx_a),
         .controls(out_a[3:1]), .data_out(out_a[0]), .drive_oe(oe_a),
         .fault(), .fault_now(fault_now_a), .timeout_now(timeout_a)
     );
@@ -110,7 +137,7 @@ module bridge_pair #(
         .ready(ready_ab), .pop(pop_ab), .read_data(rx_b), .valid(valid_ab)
     );
     bridge_fifo b_to_a (
-        .clk(clk), .reset(clear_exec), .push(push_ba), .write_data(tx_b),
+        .clk(clk), .reset(clear_exec || discard_reply), .push(push_ba), .write_data(tx_b),
         .ready(ready_ba), .pop(pop_ba), .read_data(rx_a), .valid(valid_ba)
     );
 endmodule

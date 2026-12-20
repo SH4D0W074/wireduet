@@ -7,7 +7,7 @@ import unittest
 
 from bridge.assembler import assemble
 from bridge.contract import PAYLOAD, check_spi, uart_stimulus
-from bridge.host import Cmd, SPEED_REG, Status, frame, image, load, sequence
+from bridge.host import Cmd, SPEED_REG, SPI_GUARD_REG, Status, frame, image, load, sequence
 from bridge.rtl_sim import HAS_ICARUS, ROOT, simulate
 from bridge.test_programs import uart_frames
 
@@ -134,6 +134,38 @@ def i2c_frames(trace):
 
 @unittest.skipUnless(HAS_ICARUS, "requires Icarus Verilog")
 class ChipTests(unittest.TestCase):
+    def test_spi_guard_register(self):
+        bus = Bench(system_mhz=60)
+        initial = bus.command(Cmd.READ, SPI_GUARD_REG)
+        guarded = {0: 0xa000, 32: 0xa000, SPI_GUARD_REG: 1}
+        log = bus.program(guarded)
+        bus.command(Cmd.WRITE, SPI_GUARD_REG, 0)
+        locked = bus.command(Cmd.STATUS)
+        live = bus.command(Cmd.READ, SPI_GUARD_REG)
+        bus.command(Cmd.STOP)
+        bus.command(Cmd.ERASE)
+        retained = bus.command(Cmd.READ, SPI_GUARD_REG)
+        bus.command(Cmd.CLEAR)
+        bus.send(bytes([Cmd.WRITE, SPI_GUARD_REG, 0, 2]))
+        bad = bus.command(Cmd.STATUS)
+        unchanged = bus.command(Cmd.READ, SPI_GUARD_REG)
+        # A UART preset must disable the guard, even after a guarded run.
+        uart = image("uart-spi")
+        reloaded = bus.program(uart)
+        disabled = bus.command(Cmd.READ, SPI_GUARD_REG)
+        bus.command(Cmd.STOP)
+        bus.command(Cmd.WRITE, SPI_GUARD_REG, 1)
+        bus.steps.extend([IDLE ^ RESET_N] * 3)
+        bus.hold(6)
+        reset = bus.command(Cmd.READ, SPI_GUARD_REG)
+        bus.run()
+        bus.verify(guarded, log)
+        bus.verify(uart, reloaded)
+        self.assertTrue(bus.read(locked) & Status.COMMAND_ERROR)
+        self.assertTrue(bus.read(bad) & Status.COMMAND_ERROR)
+        self.assertEqual([bus.read(s) for s in (initial, live, retained, unchanged,
+                                                disabled, reset)], [0, 1, 1, 1, 0, 0])
+
     def test_engine_speed_register(self):
         bus = Bench(system_mhz=60)
         initial = bus.command(Cmd.READ, SPEED_REG)

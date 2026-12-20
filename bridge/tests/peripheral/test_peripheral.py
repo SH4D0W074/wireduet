@@ -10,7 +10,7 @@ from bridge.programs.peripheral import image
 from bridge.rtl_sim import HAS_ICARUS
 from bridge.test_chip_rtl import EXPECT_CRC, IDLE
 from bridge.tests.peripheral.bench import (
-    BYTE_TICKS, CS_N, HALF_BIT, MISO, READY, REPLY_GAP, RX, TX, PeripheralBench, compare_pins,
+    BYTE_TICKS, CS_N, HALF_BIT, MISO, READY, REPLY_GAP, RX, SCK, TX, PeripheralBench, compare_pins,
 )
 
 
@@ -155,50 +155,125 @@ class PeripheralTests(unittest.TestCase):
                                      for r in bus.trace[deselected]))
                 self.check_reply(bus, second, 0x96)
 
-    def test_early_reselect_exposes_stale_reply(self):
-        # Characterise a limitation. No second command was issued.
+    def check_released(self, bus, interval):
+        # Check output enables as well as the sampled levels. The external
+        # controller drives zero on an undriven READY in these intervals.
+        self.assertEqual({((row >> 24) & (READY | MISO), row & READY, (row >> 8) & 0xff)
+                          for row in bus.trace[interval]}, {(READY, 0, 2)})
+
+    def test_early_reselect_requires_another_command(self):
+        # The old reply arrives while CS is low again, without a fresh SCK.
         for mode in ("relay", "local"):
             with self.subTest(mode=mode):
                 bus = PeripheralBench(mode)
                 bus.shift(0x96)
-                fall = bus.hold(10, 0).start
+                bus.hold(10, 0)
+                abort = bus.hold(10, CS_N)
+                reselected = bus.hold(2000, 0)
                 bus.hold(10, CS_N)
-                bus.hold(REPLY_GAP - 20, 0)
-                bus.response()
+                fresh = bus.exchange(0x53)
                 bus.run()
                 self.assertEqual(bus.status, RUNNING)
-                self.check_reply(bus, fall, 0xa5)
+                self.check_released(bus, abort)
+                self.check_released(bus, reselected)
+                self.check_reply(bus, fresh, 0x96)
 
-    def test_abort_with_clock_stopped_times_out_on_a(self):
+    def test_new_request_during_old_reply(self):
+        for mhz in (10, 60):
+            for mode in ("relay", "local"):
+                with self.subTest(mode=mode, system_mhz=mhz):
+                    bus = PeripheralBench(mode, system_mhz=mhz)
+                    bus.shift(0x96)
+                    bus.hold(bus.half_bit, 0)
+                    abort = bus.hold(bus.half_bit, CS_N)
+                    bus.shift(0x53)
+                    # Allow both operations to finish. The first reply
+                    # (A5) must never be presented as the reply to 53.
+                    pending = bus.hold(2 * bus.reply_gap, 0)
+                    bus.response()
+                    probe = bus.exchange(0x3c)
+                    bus.run()
+                    self.assertEqual(bus.status, RUNNING)
+                    self.check_released(bus, slice(abort.start, pending.start + 1750 * bus.divider))
+                    ready = [bool(row & READY) for row in bus.trace[pending]]
+                    self.assertTrue(ready[-1])
+                    self.assertFalse(any(not level for level in ready[ready.index(True):]))
+                    self.assertEqual(bus.read_response(pending.stop), 0x96)
+                    self.assertEqual(bus.read_reply(probe), 0x53)
+
+    def test_sck_stopped_and_deselected_recovers_without_host(self):
+        for mhz in (10, 60):
+            for mode in ("relay", "local"):
+                with self.subTest(mode=mode, system_mhz=mhz):
+                    bus = PeripheralBench(mode, system_mhz=mhz)
+                    # Cancel a partial command, a reply just after READY,
+                    # and a partial reply with SCK stuck high. Stay
+                    # deselected beyond the ordinary 4095-tick timeout.
+                    checks = []
+                    for stage in ("command", "ready", "response"):
+                        if stage == "command":
+                            bus.shift(0x96, 3)
+                        else:
+                            bus.shift(0x96)
+                            bus.hold(bus.reply_gap, 0)
+                            if stage == "response":
+                                bus.shift(0, 3)
+                        pins = CS_N if stage == "ready" else CS_N | SCK
+                        abort = bus.hold(4300 * bus.divider, pins)
+                        bus.hold(bus.half_bit, CS_N)
+                        checks.append((stage, abort, bus.exchange(0x53)))
+                    bus.run()
+                    self.assertEqual(bus.status, RUNNING)
+                    for stage, abort, fresh in checks:
+                        active = stage != "command"
+                        before = bus.trace[abort.start - 1]
+                        self.assertEqual(bool(before & READY), active)
+                        self.assertEqual(bool((before >> 24) & MISO), active)
+                        self.check_released(bus, abort)
+                        self.assertEqual(bus.read_reply(fresh), 0x96 if active else 0xa5)
+
+    def test_abort_at_reply_handoff(self):
+        # Sweep across the B PUSH, A PULL, output enable and READY edges.
+        # The next request must receive exactly the most recent command.
+        bus = PeripheralBench("local")
+        checks = []
+        for offset in range(1802, 1811):
+            bus.shift(offset & 255)
+            bus.hold(offset, 0)
+            abort = bus.hold(10, CS_N)
+            checks.append((offset, abort, bus.exchange(0x53)))
+        bus.run()
+        self.assertEqual(bus.status, RUNNING)
+        for offset, abort, fresh in checks:
+            with self.subTest(offset=offset):
+                self.check_released(bus, abort)
+                self.check_reply(bus, fresh, offset & 255)
+
+    def test_selected_with_clock_stopped_times_out_on_a(self):
         for mode in ("relay", "local"):
             for bits in (3, 8):
                 with self.subTest(mode=mode, command_bits=bits):
                     bus = PeripheralBench(mode)
                     bus.shift(0x96, bits)
-                    # Deselect in a partial command or just after READY.
-                    fall = bus.hold(10 if bits == 3 else 1820, 0).start
-                    abort = bus.hold(4300, CS_N)
+                    # A stalled, still-selected frame must retain its timeout.
+                    fall = bus.hold(6000, 0).start
                     bus.run()
                     fault = fall + (4098 if bits == 3 else 5905)
                     self.check_timeout(bus, fault, Status.TIMEOUT_A)
-                    # After READY, the target keeps driving even with CS high.
-                    active = bits == 8
-                    self.assertEqual({(bool(r & READY), bool((r >> 24) & MISO))
-                                      for r in bus.trace[abort.start:fault]}, {(active, active)})
 
     def test_stop_start_recovers_local_after_abort(self):
         bus = PeripheralBench("local")
         bus.shift(0x96)
         bus.hold(1820, 0)
         bus.hold(4300, CS_N)
-        fault = bus.command(Cmd.STATUS)
+        after_abort = bus.command(Cmd.STATUS)
         bus.command(Cmd.STOP)
         stopped = bus.command(Cmd.STATUS)
         bus.command(Cmd.START)
         bus.hold(20, CS_N)
         fall = bus.exchange(0x53)
         bus.run()
-        self.assertEqual(bus.read(fault), FAULT | Status.TIMEOUT_A)
+        self.assertEqual(bus.read(after_abort), RUNNING)
         self.assertEqual(bus.read(stopped), CRC)
         self.assertEqual(bus.status, RUNNING)
         self.check_reply(bus, fall, 0xa5)
